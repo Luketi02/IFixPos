@@ -206,45 +206,49 @@ export default function TecnicoReparacionDetalle() {
           onBack={() => navigate('/tecnico/dispositivos/en-curso')}
         />
 
-        {/* Feedback Alerts */}
-        <AnimatePresence>
-          {errorMessage && (
-            <motion.div
-              initial={{ opacity: 0, y: -10 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -10 }}
-              className="mx-6 mt-4 p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-300 text-xs flex items-center justify-between"
-            >
-              <div className="flex items-center gap-2">
-                <span>⚠️</span>
-                <span>{errorMessage}</span>
-              </div>
-              <button type="button" onClick={() => setErrorMessage('')} className="text-rose-400 hover:text-rose-200">
-                ✕
-              </button>
-            </motion.div>
-          )}
+            {/* Alertas */}
+            <AnimatePresence>
+              {errorMessage && (
+                <motion.div
+                  initial={{ opacity: 0, y: -10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -10 }}
+                  className="w-full max-w-6xl mx-auto px-6 md:px-8 pt-4"
+                >
+                  <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-300 text-xs flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <span>⚠️</span>
+                      <span>{errorMessage}</span>
+                    </div>
+                    <button type="button" onClick={() => setErrorMessage('')} className="text-rose-400 hover:text-rose-200">
+                      ✕
+                    </button>
+                  </div>
+                </motion.div>
+              )}
 
-          {successMessage && (
-            <motion.div
-              initial={{ opacity: 0, y: -10 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -10 }}
-              className="mx-6 mt-4 p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 text-xs flex items-center justify-between"
-            >
-              <div className="flex items-center gap-2">
-                <span>✓</span>
-                <span>{successMessage}</span>
-              </div>
-              <button type="button" onClick={() => setSuccessMessage('')} className="text-emerald-400 hover:text-emerald-200">
-                ✕
-              </button>
-            </motion.div>
-          )}
-        </AnimatePresence>
+              {successMessage && (
+                <motion.div
+                  initial={{ opacity: 0, y: -10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -10 }}
+                  className="w-full max-w-6xl mx-auto px-6 md:px-8 pt-4"
+                >
+                  <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 text-xs flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <span>✓</span>
+                      <span>{successMessage}</span>
+                    </div>
+                    <button type="button" onClick={() => setSuccessMessage('')} className="text-emerald-400 hover:text-emerald-200">
+                      ✕
+                    </button>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
 
         {/* Contenido Principal */}
-        <div className="p-6 md:p-8 space-y-6 max-w-7xl">
+        <div className="w-full max-w-6xl mx-auto p-6 md:p-8 space-y-6">
           {/* 1. Cabecera Operativa: Estado y Botones de Acción */}
           <div className="bg-[#1E293B] border border-slate-700/80 rounded-2xl p-6 shadow-xl flex flex-col lg:flex-row lg:items-center justify-between gap-6">
             <div className="flex items-start sm:items-center gap-4">
