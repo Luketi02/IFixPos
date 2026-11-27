@@ -247,12 +247,32 @@ def procesar_compra_virtual(
         )
 
     # -------------------------------------------------------------------------
-    # Paso 5: Limpieza de Carrito y Auditoría del Sistema
+    # Paso 5: Limpieza de Carrito, Notificación y Auditoría del Sistema
     # -------------------------------------------------------------------------
     # Vaciar los productos del carrito y marcarlo como finalizado
     CarritoProducto.objects.filter(id_carrito=carrito).delete()
     carrito.estado = 'finalizado'
     carrito.save(update_fields=['estado'])
+
+    # Identificar el medio de pago seleccionado para distinguir pasarela online (MP) de medios diferidos/presenciales
+    medio_pago_obj = datos_compra.get('metodo_pago')
+    if isinstance(medio_pago_obj, int):
+        medio_pago_obj = MedioPago.objects.filter(id_mediopago=medio_pago_obj).first()
+
+    detalle_canal_log = ''
+    es_mercado_pago = True
+    if medio_pago_obj is not None:
+        cod_medio = (getattr(medio_pago_obj, 'codigo', '') or '').strip().upper()
+        nom_medio = (getattr(medio_pago_obj, 'nombre_medio_pago', '') or '').strip()
+        nom_medio_upper = nom_medio.upper()
+        es_mercado_pago = (
+            cod_medio in ('MP', 'MERCADO_PAGO')
+            or 'MERCADO PAGO' in nom_medio_upper
+            or 'MERCADOPAGO' in nom_medio_upper
+            or 'QR' in nom_medio_upper
+        )
+        etiqueta_canal = 'MP' if es_mercado_pago else (cod_medio or nom_medio_upper or 'PRESENCIAL')
+        detalle_canal_log = f" CanalPago: [{etiqueta_canal}] {nom_medio or etiqueta_canal}."
 
     # Auditoría en LogSistema
     LogSistema.objects.create(
@@ -261,7 +281,7 @@ def procesar_compra_virtual(
         detalle=(
             f"Venta #{venta.id_venta} registrada para el usuario {usuario_cliente.email}. "
             f"Items: {len(items_carrito)}, Subtotal: ${monto_subtotal}, Envio: ${costo_envio}, "
-            f"Entrega: {metodo_entrega}."
+            f"Entrega: {metodo_entrega}.{detalle_canal_log}"
         )[:1000],
         tipo="AUDITORIA_VENTA",
         modulo_origen="sales_app",
@@ -269,6 +289,27 @@ def procesar_compra_virtual(
         id_registro_afectado=str(venta.id_venta),
         id_usuario=usuario_cliente
     )
+
+    # Si el medio de pago no es Mercado Pago (ej. Efectivo, Transferencia o Tarjeta),
+    # la orden ya queda confirmada para retiro/coordinación y se notifica de inmediato al cliente.
+    if medio_pago_obj is not None and not es_mercado_pago:
+        try:
+            Notificacion.objects.create(
+                id_usuario=usuario_cliente,
+                mensaje=(
+                    f"¡Tu compra se realizó con éxito! (Código de seguridad: {venta.codigo_sec}). "
+                    f"Presiona en Ver detalle para obtener más información y conocer los pasos a seguir."
+                )[:1000],
+                tipo="COMPRA_VIRTUAL",
+                fecha_envio=timezone.now().date(),
+                leida=False
+            )
+        except Exception as exc_notif_compra:
+            logger.warning(
+                "[Compra Virtual] Advertencia al crear notificación de compra para Venta #%s: %s",
+                venta.id_venta,
+                exc_notif_compra
+            )
 
     return venta
 
@@ -1771,6 +1812,31 @@ def limpiar_ventas_pendientes_expiradas(minutos_limite: Optional[int] = None) ->
             if dt_creacion <= umbral:
                 ids_vencidas.add(int(lg.id_registro_afectado))
 
+    # Excluir de la expiración rápida de 30 minutos las ventas del día cuyo canal de pago
+    # seleccionado sea presencial/diferido (Efectivo, Transferencia o Tarjeta), ya que esperan
+    # retiro o coordinación durante la jornada en lugar de checkout online inmediato en MP.
+    if ids_vencidas:
+        ids_hoy_candidatas = set(
+            Venta.objects.filter(
+                id_venta__in=ids_vencidas,
+                fecha_venta__gte=fecha_hoy
+            ).values_list('id_venta', flat=True)
+        )
+        if ids_hoy_candidatas:
+            logs_canales = LogSistema.objects.filter(
+                modulo_origen='sales_app',
+                tabla_afectada='venta',
+                id_registro_afectado__in=[str(i) for i in ids_hoy_candidatas],
+                accion="Realizar Compra Virtual (CU-18)"
+            ).values_list('id_registro_afectado', 'detalle')
+            for id_reg_str, det_str in logs_canales:
+                det_txt = str(det_str or '')
+                if 'CanalPago: [' in det_txt and 'CanalPago: [MP]' not in det_txt:
+                    try:
+                        ids_vencidas.discard(int(id_reg_str))
+                    except ValueError:
+                        pass
+
     canceladas = 0
     for id_venta in sorted(ids_vencidas):
         try:
@@ -2000,25 +2066,30 @@ def enviar_correo_confirmacion_compra(
         contexto=f"Confirmación Compra a {usuario.email}"
     )
 
-    # 2. Persistir registro en Notificacion
+    # 2. Persistir registro en Notificacion (evitando duplicados para la misma orden)
     try:
-        if es_retiro:
-            msg_notif = (
-                f"¡Pago confirmado! Tu orden ({codigo_orden}) fue acreditada (${total_abonado:,.2f}). "
-                f"Guarda este código para retirar en nuestra Sede Central junto con tu DNI. ¡Gracias por tu compra!"
-            )
-        else:
-            msg_notif = (
-                f"¡Pago confirmado! Tu orden ({codigo_orden}) fue acreditada (${total_abonado:,.2f}). "
-                f"Guarda tu código para seguimiento o reclamos. Está atento en los próximos días hábiles a la llegada de tu paquete. ¡Gracias por tu compra!"
-            )
-        Notificacion.objects.create(
-            id_usuario=usuario,
-            mensaje=msg_notif[:1000],
-            tipo="COMPRA_VIRTUAL",
-            fecha_envio=timezone.now().date(),
-            leida=False
+        msg_notif = (
+            f"¡Tu compra se realizó y tu pago fue acreditado con éxito! (Código de seguridad: {codigo_orden}). "
+            f"Presiona en Ver detalle para obtener más información y conocer los pasos a seguir."
         )
+        notif_previa = Notificacion.objects.filter(
+            id_usuario=usuario,
+            tipo="COMPRA_VIRTUAL",
+            mensaje__icontains=str(codigo_orden)
+        ).first()
+        if notif_previa:
+            notif_previa.mensaje = msg_notif[:1000]
+            notif_previa.leida = False
+            notif_previa.fecha_envio = timezone.now().date()
+            notif_previa.save(update_fields=['mensaje', 'leida', 'fecha_envio'])
+        else:
+            Notificacion.objects.create(
+                id_usuario=usuario,
+                mensaje=msg_notif[:1000],
+                tipo="COMPRA_VIRTUAL",
+                fecha_envio=timezone.now().date(),
+                leida=False
+            )
     except Exception as exc_notif:
         logger.warning("[Confirmación Compra] Error creando notificación interna para Venta #%s: %s", venta.id_venta, exc_notif)
 

@@ -6,6 +6,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import useAuth from '../../context/useAuth';
 import { API_BASE_URL } from '../../config/api';
 import { useIntervaloVisible } from '../../utils/polling';
+import { formatearMoneda } from '../../utils/productImages';
 
 // Tipos de notificaciones que nunca deben renderizarse en la campanita
 // (códigos OTP o verificaciones que se envían exclusivamente por correo)
@@ -72,7 +73,7 @@ function obtenerTituloTipo(tipo) {
   if (t.includes('DECISION')) return 'Decisión de Presupuesto Registrada';
   if (t.includes('REPARACION')) return 'Orden de Servicio Técnico';
   if (t.includes('BENEFICIO')) return 'Beneficio o Promoción';
-  if (t.includes('COMPRA') || t.includes('VENTA')) return 'Novedad de Compra / Venta';
+  if (t.includes('COMPRA') || t.includes('VENTA')) return 'Detalle de tu Compra';
   return 'Aviso del Sistema';
 }
 
@@ -175,6 +176,7 @@ export default function NotificationBell() {
   const [cargando, setCargando] = useState(false);
   const [procesandoAccion, setProcesandoAccion] = useState(false);
   const [notificacionSeleccionada, setNotificacionSeleccionada] = useState(null);
+  const [codigoCopiado, setCodigoCopiado] = useState(false);
 
   const dropdownRef = useRef(null);
 
@@ -214,12 +216,20 @@ export default function NotificationBell() {
     sincronizarAlVolver: true
   });
 
-  // 2. Refrescar al abrir el panel desplegable
+  // 2. Refrescar al abrir el panel desplegable o al recibir evento global de nueva operación
   useEffect(() => {
     if (isOpen) {
       cargarNotificaciones();
     }
   }, [isOpen, cargarNotificaciones]);
+
+  useEffect(() => {
+    const handlerActualizar = () => {
+      cargarNotificaciones();
+    };
+    window.addEventListener('ifixpos:actualizar-notificaciones', handlerActualizar);
+    return () => window.removeEventListener('ifixpos:actualizar-notificaciones', handlerActualizar);
+  }, [cargarNotificaciones]);
 
   // 3. Manejo de cierre al hacer clic afuera o pulsar Escape
   useEffect(() => {
@@ -276,9 +286,17 @@ export default function NotificationBell() {
   // 4.1. Seleccionar notificación para abrir modal y marcar como leída
   const handleSeleccionarNotificacion = (notif) => {
     if (!notif) return;
+    setCodigoCopiado(false);
     handleMarcarLeida(notif.id_notificacion, notif.leida);
     setNotificacionSeleccionada(notif);
     setIsOpen(false);
+  };
+
+  const handleCopiarCodigoCompra = (codigo) => {
+    if (!codigo) return;
+    navigator.clipboard.writeText(codigo);
+    setCodigoCopiado(true);
+    setTimeout(() => setCodigoCopiado(false), 2500);
   };
 
   // 4.2. Navegación directa al detalle de la reparación o dispositivo
@@ -538,6 +556,19 @@ export default function NotificationBell() {
                             )}
                           </div>
 
+                          {(notif.datos_compra || String(notif.tipo || '').toUpperCase().includes('COMPRA')) && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleSeleccionarNotificacion(notif);
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/35 text-[11px] font-bold transition-all cursor-pointer flex items-center gap-1"
+                            >
+                              <span>Ver detalle</span>
+                              <span>→</span>
+                            </button>
+                          )}
                         </div>
                       </div>
 
@@ -603,7 +634,7 @@ export default function NotificationBell() {
                   animate={{ opacity: 1, scale: 1, y: 0 }}
                   exit={{ opacity: 0, scale: 0.95, y: 15 }}
                   transition={{ duration: 0.2 }}
-                  className="relative w-full max-w-lg bg-[#1E293B] border border-cyan-500/40 rounded-2xl shadow-[0_0_50px_rgba(6,182,212,0.3)] overflow-hidden text-white p-6 z-10 flex flex-col my-auto"
+                  className="relative w-full max-w-xl bg-[#1E293B] border border-cyan-500/40 rounded-2xl shadow-[0_0_50px_rgba(6,182,212,0.3)] overflow-hidden text-white p-6 z-10 flex flex-col my-auto max-h-[90vh]"
                 >
                   {/* Botón de Cierre Superior */}
                   <button
@@ -618,7 +649,7 @@ export default function NotificationBell() {
                   </button>
 
                   {/* Cabecera del Modal */}
-                  <div className="flex items-start gap-4 mb-4">
+                  <div className="flex items-start gap-4 mb-4 pr-8 shrink-0">
                     <div className="w-12 h-12 rounded-xl bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center text-2xl shadow-[0_0_15px_rgba(6,182,212,0.25)] shrink-0">
                       {obtenerIconoTipo(notificacionSeleccionada.tipo)}
                     </div>
@@ -626,60 +657,243 @@ export default function NotificationBell() {
                       <h3 className="text-base sm:text-lg font-bold text-white tracking-tight">
                         {obtenerTituloTipo(notificacionSeleccionada.tipo)}
                       </h3>
-                      <div className="flex items-center gap-2 mt-1 text-xs font-mono text-slate-400">
+                      <div className="flex flex-wrap items-center gap-2 mt-1 text-xs font-mono text-slate-400">
                         <span>{formatearFechaNotificacion(notificacionSeleccionada.fecha_envio)}</span>
-                        <span>•</span>
-                        <span className="text-cyan-400">{notificacionSeleccionada.tipo}</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Cuerpo del Mensaje */}
-                  <div className="bg-slate-900/60 border border-slate-700/60 rounded-xl p-4 mb-4">
-                    <p className="text-sm text-slate-200 leading-relaxed break-words font-medium">
-                      {humanizarMensaje(notificacionSeleccionada)}
-                    </p>
-                  </div>
-
-                  {/* Tarjeta de Datos del Dispositivo y Reparación (si aplica) */}
-                  {notificacionSeleccionada.datos_dispositivo && (
-                    <div className="bg-slate-900/80 border border-slate-700/80 rounded-xl p-4 mb-5 space-y-3">
-                      <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-                        <span className="text-xs font-bold text-cyan-400 uppercase tracking-wider flex items-center gap-1.5">
-                          <span>📱</span> Dispositivo Vinculado
-                        </span>
-                        <span className="px-2.5 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 text-[11px] font-semibold">
-                          Servicio Técnico
-                        </span>
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                        <div>
-                          <span className="text-slate-400 block text-[11px]">Equipo:</span>
-                          <span className="font-semibold text-slate-100">
-                            {notificacionSeleccionada.datos_dispositivo.tipo} {notificacionSeleccionada.datos_dispositivo.marca} {notificacionSeleccionada.datos_dispositivo.modelo}
-                          </span>
-                        </div>
-
-                        <div>
-                          <span className="text-slate-400 block text-[11px]">N. Serie:</span>
-                          <span className="font-mono text-slate-300">
-                            {notificacionSeleccionada.datos_dispositivo.numero_serie || 'Sin registrar'}
-                          </span>
-                        </div>
-
-                        {notificacionSeleccionada.datos_dispositivo.estado_reparacion && (
-                          <div className="sm:col-span-2 pt-1 flex items-center gap-2">
-                            <span className="text-slate-400 text-[11px]">Estado actual:</span>
-                            {renderBadgeEstado(notificacionSeleccionada.datos_dispositivo.estado_reparacion)}
-                          </div>
+                        {notificacionSeleccionada.datos_compra ? (
+                          <>
+                            <span>•</span>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                                notificacionSeleccionada.datos_compra.pagada
+                                  ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                                  : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                              }`}
+                            >
+                              {notificacionSeleccionada.datos_compra.estado_legible}
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <span>•</span>
+                            <span className="text-cyan-400">Notificación</span>
+                          </>
                         )}
                       </div>
                     </div>
-                  )}
+                  </div>
+
+                  {/* Cuerpo desplazable */}
+                  <div className="overflow-y-auto space-y-4 pr-1 flex-1">
+                    {notificacionSeleccionada.datos_compra ? (
+                      <>
+                        {/* 1. BLOQUE PROTAGONISTA: PASOS A SEGUIR */}
+                        <div
+                          className={`rounded-xl p-4 border space-y-2 ${
+                            notificacionSeleccionada.datos_compra.metodo_entrega === 'RETIRO'
+                              ? 'bg-emerald-500/10 border-emerald-500/40'
+                              : 'bg-cyan-500/10 border-cyan-500/40'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2">
+                            <span className="text-lg">
+                              {notificacionSeleccionada.datos_compra.metodo_entrega === 'RETIRO' ? '🏬' : '🚚'}
+                            </span>
+                            <span className="text-xs font-extrabold uppercase tracking-wider text-white">
+                              Pasos a seguir
+                            </span>
+                          </div>
+
+                          {notificacionSeleccionada.datos_compra.metodo_entrega === 'RETIRO' ? (
+                            <div className="space-y-2 text-xs leading-relaxed">
+                              <p className="text-emerald-200 font-bold text-sm">
+                                ¡Tu compra ya está lista en el local esperando a que la retires!
+                              </p>
+                              <p className="text-slate-200">
+                                Acércate a nuestra sucursal presentando tu <strong>DNI</strong> y el{' '}
+                                <strong>Código de Seguridad</strong> que figura abajo.
+                                {!notificacionSeleccionada.datos_compra.pagada && (
+                                  <>
+                                    {' '}El importe se abonará directamente en mostrador mediante{' '}
+                                    <strong className="text-emerald-300">
+                                      {notificacionSeleccionada.datos_compra.medio_pago}
+                                    </strong>.
+                                  </>
+                                )}
+                              </p>
+                              {notificacionSeleccionada.datos_compra.datos_local?.direccion && (
+                                <p className="text-[11px] text-slate-300 pt-1 border-t border-emerald-500/20">
+                                  📍 <strong>Ubicación del local:</strong>{' '}
+                                  {notificacionSeleccionada.datos_compra.datos_local.nombre} —{' '}
+                                  {notificacionSeleccionada.datos_compra.datos_local.direccion}
+                                </p>
+                              )}
+                            </div>
+                          ) : (
+                            <div className="space-y-2 text-xs leading-relaxed">
+                              <p className="text-cyan-200 font-bold text-sm">
+                                Coordinación de envío a domicilio
+                              </p>
+                              <p className="text-slate-200">
+                                En unos pocos días nuestro equipo se contactará contigo para acercarte tu compra al domicilio seleccionado. Recuerda conservar tu{' '}
+                                <strong>Código de Seguridad</strong> al momento de recibir tu pedido.
+                              </p>
+                              {notificacionSeleccionada.datos_compra.direccion_entrega && (
+                                <p className="text-[11px] text-slate-300 pt-1 border-t border-cyan-500/20">
+                                  🏠 <strong>Domicilio seleccionado:</strong>{' '}
+                                  {notificacionSeleccionada.datos_compra.direccion_entrega}
+                                </p>
+                              )}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* 2. CÓDIGO DE SEGURIDAD */}
+                        {notificacionSeleccionada.datos_compra.codigo_seguridad && (
+                          <div className="bg-slate-900/90 border border-cyan-500/35 rounded-xl p-3.5 flex items-center justify-between gap-3">
+                            <div>
+                              <span className="text-[10px] font-mono uppercase tracking-wider text-cyan-300 block font-bold">
+                                Código de Seguridad de tu Compra
+                              </span>
+                              <span className="text-lg sm:text-xl font-black font-mono tracking-widest text-cyan-400">
+                                {notificacionSeleccionada.datos_compra.codigo_seguridad}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleCopiarCodigoCompra(
+                                  notificacionSeleccionada.datos_compra.codigo_seguridad
+                                )
+                              }
+                              className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700 transition-colors cursor-pointer shrink-0"
+                            >
+                              {codigoCopiado ? '✓ Copiado' : 'Copiar código'}
+                            </button>
+                          </div>
+                        )}
+
+                        {/* 3. PRODUCTOS ADQUIRIDOS */}
+                        {Array.isArray(notificacionSeleccionada.datos_compra.items) &&
+                          notificacionSeleccionada.datos_compra.items.length > 0 && (
+                            <div className="bg-slate-900/70 border border-slate-800 rounded-xl p-3.5 space-y-2.5">
+                              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-300 block">
+                                Productos de tu compra
+                              </span>
+                              <div className="divide-y divide-slate-800/80">
+                                {notificacionSeleccionada.datos_compra.items.map((item, idx) => (
+                                  <div
+                                    key={idx}
+                                    className="py-2 first:pt-0 last:pb-0 flex items-center justify-between gap-3 text-xs"
+                                  >
+                                    <div className="min-w-0">
+                                      <p className="font-semibold text-white truncate">{item.nombre}</p>
+                                      <p className="text-[11px] text-slate-400">
+                                        {item.cantidad} {item.cantidad === 1 ? 'unidad' : 'unidades'} ×{' '}
+                                        {formatearMoneda(Number(item.precio_unitario || 0))}
+                                      </p>
+                                    </div>
+                                    <span className="font-mono font-bold text-slate-200 shrink-0">
+                                      {formatearMoneda(Number(item.subtotal || 0))}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                        {/* 4. RESUMEN FINANCIERO Y MODALIDAD */}
+                        <div className="bg-slate-900/80 border border-slate-700/80 rounded-xl p-3.5 space-y-2 text-xs">
+                          <div className="flex items-center justify-between text-slate-300">
+                            <span>Modalidad de entrega:</span>
+                            <span className="font-semibold text-white">
+                              {notificacionSeleccionada.datos_compra.metodo_entrega === 'RETIRO'
+                                ? 'Retiro en local'
+                                : 'Envío a domicilio'}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between text-slate-300">
+                            <span>Medio de pago:</span>
+                            <span className="font-semibold text-cyan-300">
+                              {notificacionSeleccionada.datos_compra.medio_pago}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between text-slate-400 pt-1 border-t border-slate-800">
+                            <span>Subtotal artículos:</span>
+                            <span className="font-mono">
+                              {formatearMoneda(
+                                Number(notificacionSeleccionada.datos_compra.monto_subtotal || 0)
+                              )}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between text-slate-400">
+                            <span>Costo de envío:</span>
+                            <span className="font-mono">
+                              {Number(notificacionSeleccionada.datos_compra.costo_envio || 0) === 0
+                                ? 'Sin cargo ($0.00)'
+                                : formatearMoneda(
+                                    Number(notificacionSeleccionada.datos_compra.costo_envio || 0)
+                                  )}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between pt-2 border-t border-slate-700 text-sm font-extrabold text-white">
+                            <span>Total de la compra:</span>
+                            <span className="font-mono text-cyan-400 text-base">
+                              {formatearMoneda(Number(notificacionSeleccionada.datos_compra.total || 0))}
+                            </span>
+                          </div>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        {/* Cuerpo del Mensaje estándar */}
+                        <div className="bg-slate-900/60 border border-slate-700/60 rounded-xl p-4">
+                          <p className="text-sm text-slate-200 leading-relaxed break-words font-medium">
+                            {humanizarMensaje(notificacionSeleccionada)}
+                          </p>
+                        </div>
+
+                        {/* Tarjeta de Datos del Dispositivo y Reparación (si aplica) */}
+                        {notificacionSeleccionada.datos_dispositivo && (
+                          <div className="bg-slate-900/80 border border-slate-700/80 rounded-xl p-4 space-y-3">
+                            <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                              <span className="text-xs font-bold text-cyan-400 uppercase tracking-wider flex items-center gap-1.5">
+                                <span>📱</span> Dispositivo Vinculado
+                              </span>
+                              <span className="px-2.5 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 text-[11px] font-semibold">
+                                Servicio Técnico
+                              </span>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                              <div>
+                                <span className="text-slate-400 block text-[11px]">Equipo:</span>
+                                <span className="font-semibold text-slate-100">
+                                  {notificacionSeleccionada.datos_dispositivo.tipo} {notificacionSeleccionada.datos_dispositivo.marca} {notificacionSeleccionada.datos_dispositivo.modelo}
+                                </span>
+                              </div>
+
+                              <div>
+                                <span className="text-slate-400 block text-[11px]">N. Serie:</span>
+                                <span className="font-mono text-slate-300">
+                                  {notificacionSeleccionada.datos_dispositivo.numero_serie || 'Sin registrar'}
+                                </span>
+                              </div>
+
+                              {notificacionSeleccionada.datos_dispositivo.estado_reparacion && (
+                                <div className="sm:col-span-2 pt-1 flex items-center gap-2">
+                                  <span className="text-slate-400 text-[11px]">Estado actual:</span>
+                                  {renderBadgeEstado(notificacionSeleccionada.datos_compra ? null : notificacionSeleccionada.datos_dispositivo.estado_reparacion)}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </div>
 
                   {/* Botones de Acción */}
-                  <div className="flex flex-col-reverse sm:flex-row items-center justify-end gap-2.5 pt-2 border-t border-slate-800">
+                  <div className="flex flex-col-reverse sm:flex-row items-center justify-end gap-2.5 pt-4 mt-4 border-t border-slate-800 shrink-0">
                     <button
                       type="button"
                       onClick={() => setNotificacionSeleccionada(null)}
@@ -688,26 +902,31 @@ export default function NotificationBell() {
                       Cerrar
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={() => irADetalleReparacion(notificacionSeleccionada)}
-                      className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-gradient-to-r from-cyan-500 to-[#06B6D4] hover:from-cyan-400 hover:to-cyan-300 text-slate-950 font-bold text-xs shadow-[0_0_20px_rgba(6,182,212,0.4)] transition-all flex items-center justify-center gap-2 group cursor-pointer"
-                    >
-                      <span>Ver Detalles de la Reparación</span>
-                      <svg
-                        className="w-4 h-4 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5"
-                        fill="none"
-                        viewBox="0 0 24 24"
-                        stroke="currentColor"
-                      >
-                        <path
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          strokeWidth={2.2}
-                          d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"
-                        />
-                      </svg>
-                    </button>
+                    {!notificacionSeleccionada.datos_compra &&
+                      (notificacionSeleccionada.id_reparacion ||
+                        notificacionSeleccionada.id_dispositivo ||
+                        notificacionSeleccionada.datos_dispositivo) && (
+                        <button
+                          type="button"
+                          onClick={() => irADetalleReparacion(notificacionSeleccionada)}
+                          className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-gradient-to-r from-cyan-500 to-[#06B6D4] hover:from-cyan-400 hover:to-cyan-300 text-slate-950 font-bold text-xs shadow-[0_0_20px_rgba(6,182,212,0.4)] transition-all flex items-center justify-center gap-2 group cursor-pointer"
+                        >
+                          <span>Ver Detalles de la Reparación</span>
+                          <svg
+                            className="w-4 h-4 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5"
+                            fill="none"
+                            viewBox="0 0 24 24"
+                            stroke="currentColor"
+                          >
+                            <path
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              strokeWidth={2.2}
+                              d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"
+                            />
+                          </svg>
+                        </button>
+                      )}
                   </div>
                 </motion.div>
               </div>

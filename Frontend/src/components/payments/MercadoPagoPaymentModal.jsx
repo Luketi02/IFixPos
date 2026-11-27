@@ -162,6 +162,7 @@ export default function MercadoPagoPaymentModal({
         if (acreditado) {
           setDatosVentaPagada(res.data);
           setPagoConfirmado(true);
+          window.dispatchEvent(new CustomEvent('ifixpos:actualizar-notificaciones'));
         } else if (esManual) {
           setErrorMessage(
             'Mercado Pago aún no reportó la acreditación. Si ya realizaste la transferencia o pago, aguarda unos instantes.'
@@ -483,9 +484,9 @@ export default function MercadoPagoPaymentModal({
                       type="button"
                       disabled={verificandoPagoMP}
                       onClick={handleSimularPagoMP}
-                      className="w-full py-2 px-3 rounded-lg bg-violet-500/20 hover:bg-violet-500/30 text-violet-200 border border-violet-500/40 text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                      className="w-full py-2.5 px-3 rounded-xl bg-violet-500/25 hover:bg-violet-500/35 text-violet-100 border border-violet-400/50 text-xs font-extrabold transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
                     >
-                      {verificandoPagoMP ? 'Simulando Webhook...' : '⚡ Simular Aprobación Instantánea'}
+                      {verificandoPagoMP ? 'Simulando pago...' : '⚡ Simular pago'}
                     </button>
                   </div>
                 )}

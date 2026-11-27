@@ -1,5 +1,6 @@
+from datetime import date
 from decimal import Decimal
-from typing import Optional, List, Tuple, Any
+from typing import Optional, List, Tuple, Any, Dict
 from django.core.exceptions import ObjectDoesNotExist
 from django.db.models import QuerySet, Q
 from rest_framework.exceptions import PermissionDenied, ValidationError
@@ -1166,21 +1167,48 @@ def obtener_venta_pendiente_activa(usuario) -> Optional[dict]:
     logger = logging.getLogger(__name__)
 
     id_u = getattr(usuario, 'id_usuario', getattr(usuario, 'pk', None))
-    venta = Venta.objects.filter(
-        id_usuario_id=id_u,
-        estado_venta__iexact='PENDIENTE'
-    ).select_related(
-        'id_direccion_envio__id_ciudad__id_provincia'
-    ).prefetch_related(
-        'detalleventa_set__id_producto'
-    ).order_by('-id_venta').first()
-
-    if not venta:
-        return None
-
     ahora = timezone.now()
     fecha_hoy = ahora.date()
-    if venta.fecha_venta < fecha_hoy:
+
+    candidatas = list(
+        Venta.objects.filter(
+            id_usuario_id=id_u,
+            estado_venta__iexact='PENDIENTE',
+            fecha_venta__gte=fecha_hoy,
+            reparacion__isnull=True
+        ).select_related(
+            'id_direccion_envio__id_ciudad__id_provincia'
+        ).prefetch_related(
+            'detalleventa_set__id_producto'
+        ).order_by('-id_venta')[:5]
+    )
+
+    if not candidatas:
+        return None
+
+    logs_map = {
+        str(lg.id_registro_afectado): lg
+        for lg in LogSistema.objects.filter(
+            modulo_origen='sales_app',
+            tabla_afectada='venta',
+            id_registro_afectado__in=[str(v.id_venta) for v in candidatas],
+            accion="Realizar Compra Virtual (CU-18)"
+        )
+    }
+
+    venta = None
+    log_creacion = None
+    for cand in candidatas:
+        lg = logs_map.get(str(cand.id_venta))
+        det_txt = str(lg.detalle or '') if lg else ''
+        # Ignorar compras cuyo canal de pago elegido NO sea Mercado Pago (ej. Efectivo, Transferencia, Tarjeta)
+        if 'CanalPago: [' in det_txt and 'CanalPago: [MP]' not in det_txt:
+            continue
+        venta = cand
+        log_creacion = lg
+        break
+
+    if not venta:
         return None
 
     if getattr(venta, 'fecha_hora_creacion', None):
@@ -1189,13 +1217,6 @@ def obtener_venta_pendiente_activa(usuario) -> Optional[dict]:
             dt_creacion = timezone.make_aware(dt_creacion, timezone.get_current_timezone())
         segundos_transcurridos = (ahora - dt_creacion).total_seconds()
     else:
-        log_creacion = LogSistema.objects.filter(
-            modulo_origen='sales_app',
-            tabla_afectada='venta',
-            id_registro_afectado=str(venta.id_venta),
-            accion="Realizar Compra Virtual (CU-18)"
-        ).first()
-
         if not log_creacion or not log_creacion.fecha_hora:
             segundos_transcurridos = 0
         else:
@@ -1255,6 +1276,125 @@ def obtener_venta_pendiente_activa(usuario) -> Optional[dict]:
         'preference_id': pref_id,
         'init_point': url_pago,
         'detalles': detalles
+    }
+
+
+def obtener_detalle_compra_notificacion_cliente(*, usuario: Any, codigo_sec: str) -> Optional[dict]:
+    """
+    Selector de solo lectura que recupera el resumen completo de una compra virtual
+    para el modal de notificaciones del cliente, sin exponer ningún ID interno de BD.
+    """
+    import re
+    from core_app.models import LogSistema
+    from core_app.selectors import (
+        obtener_configuracion_texto,
+        obtener_direccion_local_formateada,
+    )
+
+    if not usuario or not codigo_sec:
+        return None
+
+    id_u = getattr(usuario, 'id_usuario', getattr(usuario, 'pk', usuario))
+    codigo_limpio = str(codigo_sec).strip().upper()
+    if not codigo_limpio:
+        return None
+
+    venta = (
+        Venta.objects.filter(id_usuario_id=id_u, codigo_sec__iexact=codigo_limpio)
+        .select_related('id_direccion_envio__id_ciudad__id_provincia__id_pais')
+        .prefetch_related('detalleventa_set__id_producto', 'pago_set__medio_pago')
+        .first()
+    )
+    if not venta:
+        return None
+
+    estado_upper = str(venta.estado_venta or '').strip().upper()
+    pagada = estado_upper in ('PAGADA', 'PAGADO', 'COMPLETADA')
+
+    # Resolver nombre legible del medio de pago (desde Pago acreditado o desde LogSistema de creación)
+    medio_pago_nombre = None
+    pagos = list(venta.pago_set.all())
+    if pagos:
+        ultimo_pago = sorted(pagos, key=lambda p: p.id_pago, reverse=True)[0]
+        if getattr(ultimo_pago, 'medio_pago', None):
+            medio_pago_nombre = ultimo_pago.medio_pago.nombre_medio_pago
+
+    if not medio_pago_nombre:
+        log_venta = LogSistema.objects.filter(
+            modulo_origen='sales_app',
+            tabla_afectada='venta',
+            id_registro_afectado=str(venta.id_venta),
+            accion="Realizar Compra Virtual (CU-18)"
+        ).order_by('-id_log').first()
+        if log_venta and log_venta.detalle:
+            match_canal = re.search(r'CanalPago:\s*\[[^\]]+\]\s*([^\.]+)', log_venta.detalle)
+            if match_canal:
+                medio_pago_nombre = match_canal.group(1).strip()
+
+    if not medio_pago_nombre:
+        medio_pago_nombre = 'Mercado Pago' if pagada else 'Abono en sucursal'
+
+    items = []
+    for det in venta.detalleventa_set.all():
+        prod_nombre = getattr(det.id_producto, 'nombre', 'Producto')
+        items.append({
+            'nombre': prod_nombre,
+            'cantidad': int(det.cantidad or 1),
+            'precio_unitario': str(det.precio_unitario),
+            'subtotal': str(det.subtotal),
+        })
+
+    metodo_entrega = str(venta.metodo_entrega or 'RETIRO').strip().upper()
+    direccion_entrega = None
+    if metodo_entrega == 'ENVIO' and venta.id_direccion_envio:
+        dir_obj = venta.id_direccion_envio
+        partes_dir = []
+        if getattr(dir_obj, 'nro_calle', None):
+            partes_dir.append(str(dir_obj.nro_calle).strip())
+        if getattr(dir_obj, 'piso', None):
+            partes_dir.append(f"Piso {dir_obj.piso}")
+        if getattr(dir_obj, 'nro_dpto', None):
+            partes_dir.append(f"Dpto {dir_obj.nro_dpto}")
+        if getattr(dir_obj, 'nombre_barrio', None):
+            partes_dir.append(f"B° {dir_obj.nombre_barrio}")
+        ciudad_obj = getattr(dir_obj, 'id_ciudad', None)
+        if ciudad_obj:
+            if getattr(ciudad_obj, 'nombre_ciudad', None):
+                partes_dir.append(ciudad_obj.nombre_ciudad)
+            prov_obj = getattr(ciudad_obj, 'id_provincia', None)
+            if prov_obj and getattr(prov_obj, 'nombre_provincia', None):
+                partes_dir.append(prov_obj.nombre_provincia)
+        direccion_entrega = ', '.join(p for p in partes_dir if p) or None
+
+    monto_subtotal = Decimal(str(venta.monto_subtotal or '0.00'))
+    costo_envio = Decimal(str(venta.costo_envio or '0.00'))
+    total_final = monto_subtotal + costo_envio
+
+    nombre_local = obtener_configuracion_texto('nombreLocal', 'IFix Servicio Técnico & Store')
+    if nombre_local == 'S/N':
+        nombre_local = 'IFix Servicio Técnico & Store'
+    direccion_local = obtener_direccion_local_formateada('')
+    telefono_local = obtener_configuracion_texto('telefonoLocal', '')
+    if telefono_local == 'S/N':
+        telefono_local = ''
+
+    return {
+        'codigo_seguridad': venta.codigo_sec,
+        'fecha_venta': str(venta.fecha_venta),
+        'pagada': pagada,
+        'estado_legible': 'Pago acreditado' if pagada else 'Pendiente de abono en local',
+        'metodo_entrega': metodo_entrega,
+        'medio_pago': medio_pago_nombre,
+        'monto_subtotal': str(monto_subtotal),
+        'costo_envio': str(costo_envio),
+        'total': str(total_final),
+        'items': items,
+        'direccion_entrega': direccion_entrega,
+        'datos_local': {
+            'nombre': nombre_local,
+            'direccion': direccion_local or None,
+            'telefono': telefono_local or None,
+        },
     }
 
 

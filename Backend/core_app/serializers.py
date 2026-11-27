@@ -329,6 +329,7 @@ class NotificacionOutputSerializer(serializers.ModelSerializer):
     """
     id_reparacion = serializers.SerializerMethodField()
     datos_dispositivo = serializers.SerializerMethodField()
+    datos_compra = serializers.SerializerMethodField()
     url_destino = serializers.SerializerMethodField()
 
     class Meta:
@@ -343,6 +344,7 @@ class NotificacionOutputSerializer(serializers.ModelSerializer):
             'id_beneficio',
             'id_reparacion',
             'datos_dispositivo',
+            'datos_compra',
             'url_destino',
         ]
 
@@ -378,6 +380,27 @@ class NotificacionOutputSerializer(serializers.ModelSerializer):
             'numero_serie': disp.numero_serie or 'Sin registrar',
             'estado_reparacion': reparacion.etapa if reparacion else None,
         }
+
+    def get_datos_compra(self, obj):
+        tipo_upper = str(obj.tipo or '').upper()
+        if 'COMPRA' not in tipo_upper and 'VENTA' not in tipo_upper:
+            return None
+
+        import re
+        texto = str(obj.mensaje or '')
+        # Soporta "(Código de seguridad: ABCD1234)" y formato anterior "orden (ABCD1234)"
+        match = (
+            re.search(r'C[oó]digo(?:\s+de\s+seguridad)?:\s*([A-Z0-9]{6,32})', texto, re.IGNORECASE)
+            or re.search(r'\(([A-Z0-9]{6,32})\)', texto)
+        )
+        if not match:
+            return None
+
+        from sales_app.selectors import obtener_detalle_compra_notificacion_cliente
+        return obtener_detalle_compra_notificacion_cliente(
+            usuario=obj.id_usuario,
+            codigo_sec=match.group(1)
+        )
 
     def get_url_destino(self, obj):
         reparacion = self._obtener_reparacion(obj)

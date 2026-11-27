@@ -50,6 +50,8 @@ export default function GuestCheckoutModal({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const [ordenCompletada, setOrdenCompletada] = useState(null);
+  const [simulandoPagoMP, setSimulandoPagoMP] = useState(false);
+  const [pagoSimuladoOk, setPagoSimuladoOk] = useState(false);
 
   // 1. Cargar Países y Medios de Pago activos al abrir el modal
   useEffect(() => {
@@ -57,6 +59,8 @@ export default function GuestCheckoutModal({
 
     setErrorMessage('');
     setOrdenCompletada(null);
+    setSimulandoPagoMP(false);
+    setPagoSimuladoOk(false);
 
     const cargarCatalogosIniciales = async () => {
       // Cargar lista de Países (solo si no están cargados en memoria)
@@ -461,20 +465,58 @@ export default function GuestCheckoutModal({
 
               {/* Botón de Pago si aplica Mercado Pago */}
               {ordenCompletada.init_point && (
-                <div className="pt-2">
-                  <a
-                    href={ordenCompletada.init_point}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center justify-center gap-2 px-8 py-3.5 rounded-xl bg-[#009EE3] hover:bg-[#0082ba] text-white font-bold text-sm shadow-[0_0_25px_rgba(0,158,227,0.35)] transition-all transform active:scale-95"
-                  >
-                    <span>Pagar con Mercado Pago</span>
-                    <span>→</span>
-                  </a>
-                  {ordenCompletada.modo_simulacion && (
-                    <span className="block text-[11px] text-amber-400/90 font-mono mt-2">
-                      (Modo Simulación de Mercado Pago Activado)
-                    </span>
+                <div className="pt-2 space-y-3 max-w-md mx-auto">
+                  {!pagoSimuladoOk ? (
+                    <>
+                      <a
+                        href={ordenCompletada.init_point}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="w-full inline-flex items-center justify-center gap-2 px-8 py-3.5 rounded-xl bg-[#009EE3] hover:bg-[#0082ba] text-white font-bold text-sm shadow-[0_0_25px_rgba(0,158,227,0.35)] transition-all transform active:scale-95"
+                      >
+                        <span>Pagar con Mercado Pago</span>
+                        <span>→</span>
+                      </a>
+
+                      {import.meta.env.DEV && ordenCompletada.id_venta && (
+                        <button
+                          type="button"
+                          disabled={simulandoPagoMP}
+                          onClick={async () => {
+                            setSimulandoPagoMP(true);
+                            setErrorMessage('');
+                            try {
+                              const resSim = await axios.post(
+                                `${API_BASE_URL}/api/sales/mercadopago/webhook/?data.id=SIMULADO-${ordenCompletada.id_venta}`,
+                                {
+                                  type: 'payment',
+                                  data: { id: `SIMULADO-${ordenCompletada.id_venta}` },
+                                  simular_venta_id: ordenCompletada.id_venta
+                                }
+                              );
+                              if (resSim.data?.status === 'approved') {
+                                setPagoSimuladoOk(true);
+                              } else {
+                                setErrorMessage(resSim.data?.motivo || 'No se pudo simular el pago.');
+                              }
+                            } catch (e) {
+                              setErrorMessage(
+                                e.response?.data?.motivo || 'No se pudo simular el pago en este momento.'
+                              );
+                            } finally {
+                              setSimulandoPagoMP(false);
+                            }
+                          }}
+                          className="w-full py-2.5 px-4 rounded-xl bg-violet-500/25 hover:bg-violet-500/35 text-violet-100 border border-violet-400/50 text-xs font-extrabold transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                        >
+                          {simulandoPagoMP ? 'Simulando pago...' : '⚡ Simular pago'}
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    <div className="p-3.5 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-xs font-bold">
+                      ✅ ¡Pago simulado y acreditado exitosamente!
+                    </div>
                   )}
                 </div>
               )}

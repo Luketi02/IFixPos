@@ -697,7 +697,7 @@ export default function AdminConfigScreen() {
             </div>
           </div>
         ) : (
-          <form onSubmit={handleSubmit} className="space-y-8">
+          <form onSubmit={handleSubmit} autoComplete="off" className="space-y-8">
             
             {/* ============================================================ */}
             {/* CATEGORÍA 1: ALGORITMO & COMPRAS (Crítico 100%) */}
@@ -1867,7 +1867,14 @@ export default function AdminConfigScreen() {
                       </div>
                       <div className="relative">
                         <input
-                          type={mostrarAccessTokenMP ? 'text' : 'password'}
+                          type="text"
+                          name="mp_access_token_cfg"
+                          autoComplete="off"
+                          data-lpignore="true"
+                          data-1p-ignore="true"
+                          data-form-type="other"
+                          spellCheck={false}
+                          style={!mostrarAccessTokenMP ? { WebkitTextSecurity: 'disc' } : undefined}
                           value={formData.mpAccessToken}
                           onChange={(e) => handleInputChange('mpAccessToken', e.target.value)}
                           placeholder="APP_USR-xxxx-xxxx o TEST-xxxx"
@@ -1909,7 +1916,14 @@ export default function AdminConfigScreen() {
                       </div>
                       <div className="relative">
                         <input
-                          type={mostrarWebhookSecretMP ? 'text' : 'password'}
+                          type="text"
+                          name="mp_webhook_secret_cfg"
+                          autoComplete="off"
+                          data-lpignore="true"
+                          data-1p-ignore="true"
+                          data-form-type="other"
+                          spellCheck={false}
+                          style={!mostrarWebhookSecretMP ? { WebkitTextSecurity: 'disc' } : undefined}
                           value={formData.mpWebhookSecret}
                           onChange={(e) => handleInputChange('mpWebhookSecret', e.target.value)}
                           placeholder="Secreto de firma de notificaciones"

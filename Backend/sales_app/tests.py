@@ -3410,6 +3410,95 @@ class PendientesBackendAuditoriaTests(TestCase):
         self.assertIn('ventas', res_rep.data)
         self.assertIn('egresos_detalle', res_rep.data)
 
+    def test_compra_efectivo_no_activa_mercadopago_y_emite_notificacion_con_detalle_sin_ids(self):
+        """
+        Verifica:
+        1. Al confirmar una compra virtual en Efectivo + Retiro en local, obtener_venta_pendiente_activa
+           retorna None (jamás genera preferencia ni abre modal de Mercado Pago).
+        2. Se emite automáticamente una Notificacion al cliente invitándolo a presionar 'Ver detalle'.
+        3. NotificacionOutputSerializer incluye datos_compra con pasos a seguir, productos y código
+           de seguridad, sin exponer ningún ID interno de base de datos.
+        """
+        from sales_app.services import procesar_compra_virtual
+        from sales_app.services_carrito import agregar_producto_a_carrito
+        from sales_app.selectors import obtener_venta_pendiente_activa
+        from catalog_app.models import Producto, CategoriaProducto
+        from inventory_app.models import Stock, MovimientoStock
+        from core_app.models import Notificacion
+        from core_app.serializers import NotificacionOutputSerializer
+
+        cat_qa = CategoriaProducto.objects.create(nombre='Accesorios QA Notif', estado=True)
+        prod_qa = Producto.objects.create(
+            nombre='Cargador Turbo QA Notif',
+            descripcion='Producto de prueba para notificación de compra',
+            precio_venta=Decimal('12000.00'),
+            estado=True,
+            apto_venta=True,
+            apto_reparacion=False,
+            apto_consumible=False,
+            modulo_automatico=False,
+        )
+        if hasattr(prod_qa, 'categorias'):
+            prod_qa.categorias.add(cat_qa)
+        stock_qa = Stock.objects.create(id_producto=prod_qa, stock_minimo=2)
+        MovimientoStock.objects.create(
+            id_stock=stock_qa,
+            tipo_movimiento='ingreso',
+            cantidad=10,
+            fecha=timezone.now().date(),
+            motivo='Stock inicial QA',
+            uso_taller=False,
+        )
+
+        medio_efectivo, _ = MedioPago.objects.get_or_create(
+            nombre_medio_pago='Efectivo',
+            defaults={'codigo': 'EFECTIVO', 'estado': True, 'recargo': Decimal('0.00')}
+        )
+        medio_efectivo.estado = True
+        medio_efectivo.save()
+
+        agregar_producto_a_carrito(
+            usuario=self.cliente,
+            id_producto=prod_qa.id_producto,
+            cantidad=1
+        )
+
+        venta = procesar_compra_virtual(
+            usuario_cliente=self.cliente,
+            datos_compra={
+                'metodo_entrega': 'RETIRO',
+                'metodo_pago': medio_efectivo,
+                'id_direccion_envio': None,
+                'beneficios_aplicados': [],
+            }
+        )
+
+        # 1. No debe figurar como orden pendiente de pasarela Mercado Pago
+        pendiente_mp = obtener_venta_pendiente_activa(self.cliente)
+        self.assertIsNone(pendiente_mp)
+
+        # 2. Debe haberse creado la notificación de compra con invitación a Ver detalle
+        notif = Notificacion.objects.filter(
+            id_usuario=self.cliente,
+            tipo='COMPRA_VIRTUAL',
+            mensaje__icontains=venta.codigo_sec
+        ).first()
+        self.assertIsNotNone(notif)
+        self.assertIn('Ver detalle', notif.mensaje)
+
+        # 3. El serializador debe exponer datos_compra completos y sin IDs internos
+        data_notif = NotificacionOutputSerializer(notif).data
+        datos_compra = data_notif.get('datos_compra')
+        self.assertIsNotNone(datos_compra)
+        self.assertEqual(datos_compra['codigo_seguridad'], venta.codigo_sec)
+        self.assertEqual(datos_compra['metodo_entrega'], 'RETIRO')
+        self.assertEqual(datos_compra['medio_pago'], 'Efectivo')
+        self.assertFalse(datos_compra['pagada'])
+        self.assertEqual(len(datos_compra['items']), 1)
+        self.assertNotIn('id_venta', datos_compra)
+        self.assertNotIn('id_producto', datos_compra['items'][0])
+        self.assertNotIn('id_direccion', datos_compra)
+
 
 
 

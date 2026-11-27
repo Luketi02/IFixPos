@@ -792,10 +792,12 @@ export default function CheckoutModal({
       );
       if (res.data?.pagada) {
         setEsperandoPagoMP(false);
-        setResultadoVenta((prev) => ({ ...prev, estado_venta: 'PAGADA' }));
+        const ventaPagada = { ...resultadoVenta, ...res.data, estado_venta: 'PAGADA', pagada: true };
+        setResultadoVenta(ventaPagada);
         setPasoActual(5);
+        window.dispatchEvent(new CustomEvent('ifixpos:actualizar-notificaciones'));
         if (onCompraCompletada) {
-          onCompraCompletada({ ...resultadoVenta, estado_venta: 'PAGADA' });
+          onCompraCompletada(ventaPagada);
         }
       }
     } catch (err) {
@@ -833,30 +835,61 @@ export default function CheckoutModal({
   };
 
   const handleSimularPagoMP = async () => {
-    // Protección estricta: la simulación solo está permitida en entorno de desarrollo local (Fase 1 - F1)
+    // Protección estricta: la simulación solo está permitida en entorno de desarrollo local
     if (!import.meta.env.DEV) return;
-    if (!resultadoVenta?.id_venta) return;
+    const idVentaActual = resultadoVenta?.id_venta || ordenParaRetomar?.id_venta;
+    if (!idVentaActual || verificandoPagoMP) return;
     setVerificandoPagoMP(true);
+    setErrorMessage('');
     try {
       await axios.post(
-        `${API_BASE_URL}/api/sales/mercadopago/webhook/?data.id=SIMULADO-${resultadoVenta.id_venta}`,
+        `${API_BASE_URL}/api/sales/mercadopago/webhook/?data.id=SIMULADO-${idVentaActual}`,
         {
           type: 'payment',
-          data: { id: `SIMULADO-${resultadoVenta.id_venta}` }
-        }
+          data: { id: `SIMULADO-${idVentaActual}` },
+          simular_venta_id: idVentaActual
+        },
+        { headers: token ? { Authorization: `Bearer ${token}` } : {} }
       );
-      setEsperandoPagoMP(false);
-      setResultadoVenta((prev) => ({ ...prev, estado_venta: 'PAGADA' }));
-      setPasoActual(5);
-    } catch (err) {
       const res = await axios.get(
-        `${API_BASE_URL}/api/sales/compras/virtual/${resultadoVenta.id_venta}/estado/`,
+        `${API_BASE_URL}/api/sales/compras/virtual/${idVentaActual}/estado/`,
         { headers: { Authorization: `Bearer ${token}` } }
       );
       if (res.data?.pagada) {
         setEsperandoPagoMP(false);
+        const ventaPagada = { ...(resultadoVenta || ordenParaRetomar), ...res.data, estado_venta: 'PAGADA', pagada: true };
+        setResultadoVenta(ventaPagada);
         setPasoActual(5);
+        window.dispatchEvent(new CustomEvent('ifixpos:actualizar-notificaciones'));
+        if (onCompraCompletada) {
+          onCompraCompletada(ventaPagada);
+        }
+      } else {
+        setErrorMessage('No se pudo acreditar el pago simulado. Verifica la configuración del servidor.');
       }
+    } catch (err) {
+      try {
+        const res = await axios.get(
+          `${API_BASE_URL}/api/sales/compras/virtual/${idVentaActual}/estado/`,
+          { headers: { Authorization: `Bearer ${token}` } }
+        );
+        if (res.data?.pagada) {
+          setEsperandoPagoMP(false);
+          const ventaPagada = { ...(resultadoVenta || ordenParaRetomar), ...res.data, estado_venta: 'PAGADA', pagada: true };
+          setResultadoVenta(ventaPagada);
+          setPasoActual(5);
+          window.dispatchEvent(new CustomEvent('ifixpos:actualizar-notificaciones'));
+          if (onCompraCompletada) {
+            onCompraCompletada(ventaPagada);
+          }
+          return;
+        }
+      } catch (_) {}
+      setErrorMessage(
+        err.response?.data?.motivo ||
+          err.response?.data?.error ||
+          'No se pudo simular el pago en este momento.'
+      );
     } finally {
       setVerificandoPagoMP(false);
     }
@@ -887,12 +920,8 @@ export default function CheckoutModal({
       const datosVenta = res.data?.venta || res.data;
       setResultadoVenta(datosVenta);
 
-      // Si el medio de pago seleccionado es Mercado Pago, generar la preferencia oficial
-      const esMP =
-        medioPagoSeleccionado?.tipoModal === TIPOS_MODAL_PAGO.MERCADOPAGO ||
-        String(medioPagoSeleccionado?.nombre_medio_pago || '')
-          .toLowerCase()
-          .includes('mercado');
+      // Si el medio de pago seleccionado es estrictamente Mercado Pago, abrir la pasarela online
+      const esMP = medioPagoSeleccionado?.tipoModal === TIPOS_MODAL_PAGO.MERCADOPAGO;
 
       if (esMP) {
         try {
@@ -911,7 +940,10 @@ export default function CheckoutModal({
           setEsperandoPagoMP(true);
         }
       } else {
-        // Abrir el modal específico del medio de pago seleccionado (Transferencia, Tarjeta o Efectivo)
+        // Medio presencial/diferido (Efectivo, Transferencia o Tarjeta): jamás abrir Mercado Pago
+        setEsperandoPagoMP(false);
+        setMpPreferencia(null);
+        window.dispatchEvent(new CustomEvent('ifixpos:actualizar-notificaciones'));
         setModalInstruccionesPagoAbierto(true);
       }
     } catch (err) {
@@ -2060,23 +2092,23 @@ export default function CheckoutModal({
                 </div>
               </div>
 
-              {/* Banner de Modo Simulación / Desarrollo (solo visible en DEV y cuando el backend lo habilita) */}
-              {import.meta.env.DEV && mpPreferencia?.modo_simulacion && (
+              {/* Botón de Simulación de Pago en Entorno de Desarrollo */}
+              {import.meta.env.DEV && !tiempoExpirado && (
                 <div className="max-w-md mx-auto p-3.5 rounded-xl bg-violet-500/10 border border-violet-500/30 text-left space-y-2">
                   <p className="text-xs font-bold text-violet-300 flex items-center gap-1.5">
                     <span>🧪</span>
-                    <span>Modo de Prueba / Desarrollo Activo</span>
+                    <span>Entorno de Prueba Activo</span>
                   </p>
                   <p className="text-[11px] text-slate-300">
-                    Las credenciales de Mercado Pago están pendientes en <code className="text-cyan-300 bg-slate-900 px-1 py-0.5 rounded">Backend/.env</code>. Puedes simular la acreditación instantánea para probar el circuito completo:
+                    Puedes acreditar esta compra de forma inmediata sin salir de la tienda para probar el flujo completo:
                   </p>
                   <button
                     type="button"
                     disabled={verificandoPagoMP}
                     onClick={handleSimularPagoMP}
-                    className="w-full py-2 px-3 rounded-lg bg-violet-500/20 hover:bg-violet-500/30 text-violet-200 border border-violet-500/40 text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer"
+                    className="w-full py-2.5 px-3 rounded-xl bg-violet-500/25 hover:bg-violet-500/35 text-violet-100 border border-violet-400/50 text-xs font-extrabold transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 shadow-md shadow-violet-950/30"
                   >
-                    {verificandoPagoMP ? 'Simulando Webhook...' : '⚡ Simular Aprobación Instantánea'}
+                    {verificandoPagoMP ? 'Simulando pago...' : '⚡ Simular pago'}
                   </button>
                 </div>
               )}
@@ -2206,7 +2238,9 @@ export default function CheckoutModal({
                   ¡Compra Confirmada con Éxito!
                 </h3>
                 <p className="text-xs text-slate-400 mt-1 max-w-md mx-auto">
-                  Tu orden ha sido registrada y pagada. Los repuestos han sido reservados y descontados del inventario en tiempo real.
+                  {Boolean(resultadoVenta?.pagada) || String(resultadoVenta?.estado_venta || '').toUpperCase() === 'PAGADA'
+                    ? 'Tu orden ha sido registrada y pagada. Los productos ya fueron reservados y también puedes consultar el seguimiento desde tus notificaciones.'
+                    : 'Tu orden ha sido registrada y tus productos ya están reservados. Recibiste una notificación en la campanita donde puedes presionar "Ver detalle" cuando lo necesites.'}
                 </p>
               </div>
 
@@ -2278,31 +2312,33 @@ export default function CheckoutModal({
                 </p>
               </div>
 
-              {/* Botón de Visualización y Descarga de Factura en PDF */}
-              <div className="max-w-md mx-auto pt-1">
-                <button
-                  type="button"
-                  disabled={descargandoFactura}
-                  onClick={handleDescargarFactura}
-                  className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-cyan-500 to-sky-500 hover:from-cyan-400 hover:to-sky-400 text-slate-950 font-black text-xs tracking-wide shadow-lg shadow-cyan-500/25 flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-40"
-                >
-                  {descargandoFactura ? (
-                    <>
-                      <div className="w-3.5 h-3.5 border-2 border-slate-950 border-t-transparent rounded-full animate-spin"></div>
-                      <span>Generando Comprobante Fiscal en PDF...</span>
-                    </>
-                  ) : (
-                    <>
-                      <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                      </svg>
-                      <span>Ver / Descargar Factura Oficial en PDF</span>
-                    </>
-                  )}
-                </button>
-              </div>
+              {/* Botón de Visualización y Descarga de Factura en PDF (cuando el pago ya está acreditado) */}
+              {(Boolean(resultadoVenta?.pagada) || String(resultadoVenta?.estado_venta || '').toUpperCase() === 'PAGADA') && (
+                <div className="max-w-md mx-auto pt-1">
+                  <button
+                    type="button"
+                    disabled={descargandoFactura}
+                    onClick={handleDescargarFactura}
+                    className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-cyan-500 to-sky-500 hover:from-cyan-400 hover:to-sky-400 text-slate-950 font-black text-xs tracking-wide shadow-lg shadow-cyan-500/25 flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-40"
+                  >
+                    {descargandoFactura ? (
+                      <>
+                        <div className="w-3.5 h-3.5 border-2 border-slate-950 border-t-transparent rounded-full animate-spin"></div>
+                        <span>Generando Comprobante Fiscal en PDF...</span>
+                      </>
+                    ) : (
+                      <>
+                        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                        </svg>
+                        <span>Ver / Descargar Factura Oficial en PDF</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              )}
 
-              {/* Instrucciones según Modalidad y Confirmación por Correo */}
+              {/* Instrucciones según Modalidad y Confirmación */}
               <div className="max-w-md mx-auto text-left p-4 rounded-xl bg-slate-900/60 border border-slate-800 text-xs space-y-2.5 text-slate-300">
                 <p className="font-bold text-white flex items-center gap-1.5">
                   <span>📦</span>
@@ -2310,11 +2346,11 @@ export default function CheckoutModal({
                 </p>
                 {metodoEntrega === 'RETIRO' ? (
                   <p className="text-slate-400 leading-relaxed text-[11px]">
-                    Tus repuestos te esperan en nuestra Sede Central. Recuerda guardar tu código de seguridad y presentarlo en mostrador junto con tu DNI para retirar.
+                    Tu compra ya está lista en nuestro local esperando a que la retires. Recuerda presentar tu código de seguridad en mostrador junto con tu DNI.
                   </p>
                 ) : (
                   <p className="text-slate-400 leading-relaxed text-[11px]">
-                    Por favor mantente atento durante los próximos días hábiles: tu compra llegará pronto al destino seleccionado. Conserva tu código de seguridad para cualquier seguimiento o reclamo.
+                    En unos pocos días nuestro equipo se contactará contigo para acercarte tu compra al domicilio seleccionado. Conserva tu código de seguridad para la entrega.
                   </p>
                 )}
                 <p className="text-[11px] text-cyan-400 pt-1 flex items-center gap-1.5 font-medium">
