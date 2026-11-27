@@ -6,9 +6,21 @@ class Venta(models.Model):
     """
     Cabecera de ventas realizadas a clientes.
     """
+    ENTREGA_PENDIENTE_RETIRO = 'PENDIENTE_RETIRO'
+    ENTREGA_PENDIENTE_ENVIO = 'PENDIENTE_ENVIO'
+    ENTREGA_ENTREGADO = 'ENTREGADO'
+    ENTREGA_NO_APLICA = 'NO_APLICA'
+
+    ESTADOS_ENTREGA_CHOICES = [
+        (ENTREGA_PENDIENTE_RETIRO, 'Pendiente de Retiro en Local'),
+        (ENTREGA_PENDIENTE_ENVIO, 'Pendiente de Envío a Domicilio'),
+        (ENTREGA_ENTREGADO, 'Entregado'),
+        (ENTREGA_NO_APLICA, 'No Aplica'),
+    ]
+
     id_venta = models.AutoField(
         primary_key=True,
-        help_text='Identificador único de la venta.'
+        help_text='Identificador único del registro de venta.'
     )
     metodo_entrega = models.CharField(
         max_length=100,
@@ -25,7 +37,25 @@ class Venta(models.Model):
     )
     estado_venta = models.CharField(
         max_length=50,
-        help_text='Estado actual de la venta.'
+        help_text='Estado financiero actual de la venta.'
+    )
+    estado_entrega = models.CharField(
+        max_length=30,
+        choices=ESTADOS_ENTREGA_CHOICES,
+        default=ENTREGA_PENDIENTE_RETIRO,
+        db_index=True,
+        help_text='Estado logístico físico de la entrega de productos (PENDIENTE_RETIRO, PENDIENTE_ENVIO, ENTREGADO, NO_APLICA).'
+    )
+    fecha_entrega = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text='Fecha y hora exacta en la que los productos fueron entregados al cliente.'
+    )
+    observacion_entrega = models.CharField(
+        max_length=500,
+        null=True,
+        blank=True,
+        help_text='Observación o detalle registrado al momento de confirmar la entrega física.'
     )
     codigo_sec = models.CharField(
         max_length=100,

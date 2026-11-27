@@ -49,6 +49,7 @@ export default function AdminSalesReportScreen() {
   const [fechaFin, setFechaFin] = useState(obtenerFechaFormato(hoy));
   const [canalFiltro, setCanalFiltro] = useState('TODAS'); // 'TODAS' | 'PRESENCIAL' | 'VIRTUAL'
   const [estadoFiltro, setEstadoFiltro] = useState('TODOS'); // 'TODOS' | 'PAGADA' | 'PENDIENTE' | 'CANCELADA'
+  const [estadoEntregaFiltro, setEstadoEntregaFiltro] = useState('TODOS'); // 'TODOS' | 'ENTREGADO' | 'PENDIENTE_RETIRO' | 'PENDIENTE_ENVIO'
   const [idMedioPago, setIdMedioPago] = useState('');
   const [buscarTexto, setBuscarTexto] = useState('');
 
@@ -106,6 +107,10 @@ export default function AdminSalesReportScreen() {
       const cVal = overrideParams.canal !== undefined ? overrideParams.canal : canalFiltro;
       const eVal =
         overrideParams.estado_venta !== undefined ? overrideParams.estado_venta : estadoFiltro;
+      const entVal =
+        overrideParams.estado_entrega !== undefined
+          ? overrideParams.estado_entrega
+          : estadoEntregaFiltro;
       const mpVal =
         overrideParams.id_medio_pago !== undefined ? overrideParams.id_medio_pago : idMedioPago;
       const bVal = overrideParams.buscar !== undefined ? overrideParams.buscar : buscarTexto;
@@ -125,7 +130,8 @@ export default function AdminSalesReportScreen() {
           fecha_inicio: fInicio,
           fecha_fin: fFin,
           canal: cVal,
-          estado_venta: eVal
+          estado_venta: eVal,
+          estado_entrega: entVal
         };
         if (mpVal) params.id_medio_pago = mpVal;
         if (bVal && bVal.trim()) params.buscar = bVal.trim();
@@ -145,7 +151,7 @@ export default function AdminSalesReportScreen() {
         setCargando(false);
       }
     },
-    [token, fechaInicio, fechaFin, canalFiltro, estadoFiltro, idMedioPago, buscarTexto, dispararAlerta]
+    [token, fechaInicio, fechaFin, canalFiltro, estadoFiltro, estadoEntregaFiltro, idMedioPago, buscarTexto, dispararAlerta]
   );
 
   useEffect(() => {
@@ -623,6 +629,22 @@ export default function AdminSalesReportScreen() {
 
               <div>
                 <label className="block text-[11px] font-mono text-slate-400 uppercase mb-1">
+                  Estado de Entrega
+                </label>
+                <select
+                  value={estadoEntregaFiltro}
+                  onChange={(e) => setEstadoEntregaFiltro(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-[#0F172A] border border-slate-700 text-xs text-white focus:outline-none focus:border-cyan-400"
+                >
+                  <option value="TODOS">Todas las entregas</option>
+                  <option value="ENTREGADO">✅ Entregadas</option>
+                  <option value="PENDIENTE_RETIRO">🏪 Pend. de retiro</option>
+                  <option value="PENDIENTE_ENVIO">🚚 Pend. de envío</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-mono text-slate-400 uppercase mb-1">
                   Cliente o Producto
                 </label>
                 <input
@@ -730,6 +752,19 @@ export default function AdminSalesReportScreen() {
                   {formatearMoneda(kpis.ticket_promedio || 0)}
                 </strong>{' '}
                 ({kpis.total_ventas_pagadas ?? 0} pagadas)
+              </p>
+              <p className="text-[11px] text-slate-400 pt-1 border-t border-slate-800/80 flex flex-wrap items-center gap-2">
+                <span className="text-emerald-300 font-semibold">
+                  ✅ {kpis.ventas_entregadas ?? 0} entregadas
+                </span>
+                <span>•</span>
+                <span className="text-amber-300 font-semibold">
+                  🏪 {kpis.ventas_pendientes_retiro ?? 0} retiro pend.
+                </span>
+                <span>•</span>
+                <span className="text-violet-300 font-semibold">
+                  🚚 {kpis.ventas_pendientes_envio ?? 0} envío pend.
+                </span>
               </p>
             </div>
           </div>
@@ -1138,17 +1173,36 @@ export default function AdminSalesReportScreen() {
                           </td>
 
                           <td className="py-3.5 px-4">
-                            <span
-                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold ${
-                                v.estado_venta === 'PAGADA'
-                                  ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
-                                  : v.estado_venta === 'CANCELADA'
-                                  ? 'bg-rose-500/15 text-rose-300 border border-rose-500/30'
-                                  : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
-                              }`}
-                            >
-                              {v.estado_venta}
-                            </span>
+                            <div className="flex flex-col items-start gap-1">
+                              <span
+                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold ${
+                                  v.estado_venta === 'PAGADA'
+                                    ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                                    : v.estado_venta === 'CANCELADA'
+                                    ? 'bg-rose-500/15 text-rose-300 border border-rose-500/30'
+                                    : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+                                }`}
+                              >
+                                {v.estado_venta}
+                              </span>
+                              {v.estado_entrega && v.estado_entrega !== 'NO_APLICA' && (
+                                <span
+                                  className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                                    v.estado_entrega === 'ENTREGADO'
+                                      ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
+                                      : v.estado_entrega === 'PENDIENTE_ENVIO'
+                                      ? 'bg-violet-500/10 text-violet-300 border-violet-500/30'
+                                      : 'bg-cyan-500/10 text-cyan-300 border-cyan-500/30'
+                                  }`}
+                                >
+                                  {v.estado_entrega === 'ENTREGADO'
+                                    ? '✅ Entregada'
+                                    : v.estado_entrega === 'PENDIENTE_ENVIO'
+                                    ? '🚚 Envío pend.'
+                                    : '🏪 Retiro pend.'}
+                                </span>
+                              )}
+                            </div>
                           </td>
 
                           <td className="py-3.5 px-4 text-right font-mono font-bold text-white">

@@ -45,7 +45,8 @@ export const ADMIN_MENU_ITEMS = [
   {
     label: 'Caja',
     children: [
-      { value: 'admin-pos-sale', label: 'Venta Presencial', icon: ShoppingBag01Icon, route: '/admin/caja/venta-presencial' }
+      { value: 'admin-pos-sale', label: 'Venta Presencial', icon: ShoppingBag01Icon, route: '/admin/caja/venta-presencial' },
+      { value: 'admin-cash-deliveries', label: 'Entregas (Equipos y Compras)', icon: CheckmarkCircle01Icon, route: '/admin/caja/entregas' }
     ]
   },
   {
@@ -208,7 +209,7 @@ export const TECH_MENU_ITEMS = [
       },
       {
         value: 'tech-cash-deliver-device',
-        label: 'Entregar Dispositivo',
+        label: 'Entregas (Equipos y Compras)',
         icon: CheckmarkCircle01Icon,
         route: '/tecnico/caja/entregar-dispositivo'
       }

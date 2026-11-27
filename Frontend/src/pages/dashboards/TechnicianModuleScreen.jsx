@@ -10,6 +10,7 @@ import NuevaReparacionTaller from '../../components/workshop/NuevaReparacionTall
 import RecepcionarDispositivo from '../../components/workshop/RecepcionarDispositivo';
 import CompletarPago from '../../components/workshop/CompletarPago';
 import EntregarDispositivo from '../../components/workshop/EntregarDispositivo';
+import EntregarCompra from '../../components/sales/EntregarCompra';
 import ReparacionesEnCurso from '../../components/workshop/ReparacionesEnCurso';
 import CyberNumberInput from '../../components/common/CyberNumberInput';
 
@@ -26,7 +27,7 @@ export default function TechnicianModuleScreen({ forcedModule }) {
     else if (currentPath.includes('/dispositivos/en-curso')) activeModule = 'en-curso';
     else if (currentPath.includes('/dispositivos/finalizadas')) activeModule = 'finalizadas';
     else if (currentPath.includes('/caja/cobros')) activeModule = 'cobros';
-    else if (currentPath.includes('/caja/entregar-dispositivo')) activeModule = 'entregar-dispositivo';
+    else if (currentPath.includes('/caja/entregar-dispositivo') || currentPath.includes('/caja/entregas')) activeModule = 'entregar-dispositivo';
     else if (currentPath.includes('/caja/registrar-compra')) activeModule = 'registrar-compra';
     else if (currentPath.includes('/caja/recepcionar-dispositivo')) activeModule = 'recepcionar-dispositivo';
     else if (currentPath.includes('/insumos/recepcionar-compra')) activeModule = 'recepcionar-compra';
@@ -40,7 +41,7 @@ export default function TechnicianModuleScreen({ forcedModule }) {
     'en-curso': 'tech-repairs-ongoing',
     'finalizadas': 'tech-repairs-finished',
     'cobros': esAdmin ? 'sales-charges' : 'tech-cash-charges',
-    'entregar-dispositivo': 'tech-cash-deliver-device',
+    'entregar-dispositivo': esAdmin ? 'admin-cash-deliveries' : 'tech-cash-deliver-device',
     'registrar-compra': 'tech-cash-purchase',
     'recepcionar-dispositivo': 'tech-cash-receive-device',
     'recepcionar-compra': 'tech-supplies-receive'
@@ -50,6 +51,20 @@ export default function TechnicianModuleScreen({ forcedModule }) {
 
   // Estados generales
   const [alerta, setAlerta] = useState(null);
+
+  // Sub-pestaña del Centro de Entregas ('dispositivo' | 'compra') y código precargado por query param
+  const searchParams = new URLSearchParams(location.search);
+  const tabEntregaParam = (searchParams.get('tab') || '').toLowerCase();
+  const codigoEntregaParam = searchParams.get('codigo') || '';
+  const [tabEntrega, setTabEntrega] = useState(tabEntregaParam === 'compra' ? 'compra' : 'dispositivo');
+
+  useEffect(() => {
+    if (tabEntregaParam === 'compra') {
+      setTabEntrega('compra');
+    } else if (tabEntregaParam === 'dispositivo') {
+      setTabEntrega('dispositivo');
+    }
+  }, [tabEntregaParam]);
 
   // Estados para Módulo: En Curso & Finalizadas
   const [filtroEstado, setFiltroEstado] = useState('Todos');
@@ -96,7 +111,7 @@ export default function TechnicianModuleScreen({ forcedModule }) {
             activeModule === 'en-curso' ? 'Reparaciones en Curso' :
             activeModule === 'finalizadas' ? 'Reparaciones Finalizadas' :
             activeModule === 'cobros' ? 'Caja y Cobros' :
-            activeModule === 'entregar-dispositivo' ? 'Entrega de Dispositivo' :
+            activeModule === 'entregar-dispositivo' ? 'Entregas de Dispositivos y Compras' :
             activeModule === 'registrar-compra' ? 'Registrar Compra' :
             activeModule === 'recepcionar-dispositivo' ? 'Recepción de Dispositivo' :
             activeModule === 'recepcionar-compra' ? 'Recepción de Insumos' :
@@ -313,11 +328,41 @@ export default function TechnicianModuleScreen({ forcedModule }) {
           )}
 
           {/* ========================================================================= */}
-          {/* CASO: CAJA - ENTREGAR DISPOSITIVO (CU-46)                                 */}
+          {/* CASO: CAJA - CENTRO DE ENTREGAS (DISPOSITIVOS Y COMPRAS)                  */}
           {/* ========================================================================= */}
           {activeModule === 'entregar-dispositivo' && (
-            <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }}>
-              <EntregarDispositivo onAlerta={dispararAlerta} />
+            <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} className="space-y-5">
+              {/* Selector de pestaña: Entregar Dispositivo / Entregar Compra */}
+              <div className="inline-flex p-1 rounded-2xl bg-[#1E293B] border border-slate-700/80 shadow-lg">
+                <button
+                  type="button"
+                  onClick={() => setTabEntrega('dispositivo')}
+                  className={`px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
+                    tabEntrega === 'dispositivo'
+                      ? 'bg-cyan-500 text-slate-950 shadow-md shadow-cyan-500/25'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  📱 Entregar Dispositivo
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTabEntrega('compra')}
+                  className={`px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
+                    tabEntrega === 'compra'
+                      ? 'bg-cyan-500 text-slate-950 shadow-md shadow-cyan-500/25'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  🛍️ Entregar Compra
+                </button>
+              </div>
+
+              {tabEntrega === 'dispositivo' ? (
+                <EntregarDispositivo onAlerta={dispararAlerta} />
+              ) : (
+                <EntregarCompra onAlerta={dispararAlerta} codigoInicial={codigoEntregaParam} />
+              )}
             </motion.div>
           )}
 

@@ -376,6 +376,7 @@ def filtrar_cobros_y_pagos(
     email_cliente = (filtros.get('email_cliente') or '').strip()
     busqueda_exacta = (filtros.get('busqueda_exacta') or '').strip()
     estado_pago = (filtros.get('estado_pago') or '').strip().upper()
+    estado_entrega_filtro = (filtros.get('estado_entrega') or '').strip().upper()
     fecha_desde = filtros.get('fecha_desde')
     fecha_hasta = filtros.get('fecha_hasta')
     medio_pago = (filtros.get('medio_pago') or '').strip()
@@ -438,6 +439,16 @@ def filtrar_cobros_y_pagos(
             id_op = rep.id_reparacion if rep else (venta.id_venta if venta else p.id_pago)
             cod_sec = (rep.codigo_sec if rep and rep.codigo_sec else (venta.codigo_sec if venta else '')) or ''
             usuario_cliente = venta.id_usuario if venta else (rep.id_usuario if rep else None)
+            est_entrega = (
+                Venta.ENTREGA_NO_APLICA
+                if rep or not venta
+                else (venta.estado_entrega or Venta.ENTREGA_PENDIENTE_RETIRO)
+            )
+            met_entrega = (venta.metodo_entrega or 'RETIRO').strip().upper() if venta and not rep else None
+            f_entrega = venta.fecha_entrega.isoformat() if (venta and not rep and venta.fecha_entrega) else None
+            puede_entregar = bool(
+                venta and not rep and est_entrega in (Venta.ENTREGA_PENDIENTE_RETIRO, Venta.ENTREGA_PENDIENTE_ENVIO)
+            )
 
             monto_p = Decimal(str(p.monto_pagado or '0.00'))
             transacciones.append({
@@ -447,6 +458,10 @@ def filtrar_cobros_y_pagos(
                 'codigo_seguridad': cod_sec,
                 'fecha': p.fecha_pago,
                 'estado_pago': 'PAGADO',
+                'estado_entrega': est_entrega,
+                'metodo_entrega': met_entrega,
+                'fecha_entrega': f_entrega,
+                'puede_entregar': puede_entregar,
                 'monto': monto_p,
                 'medio_pago': p.medio_pago.nombre_medio_pago if p.medio_pago else 'Desconocido',
                 'numero_operacion': p.cod_operacion or '',
@@ -518,6 +533,11 @@ def filtrar_cobros_y_pagos(
             else:
                 detalle_op = 'Venta pendiente de cobro en mostrador / entrega'
 
+            est_entrega_v = (
+                Venta.ENTREGA_NO_APLICA
+                if rep
+                else (v.estado_entrega or (Venta.ENTREGA_PENDIENTE_ENVIO if str(v.metodo_entrega or '').upper() == 'ENVIO' else Venta.ENTREGA_PENDIENTE_RETIRO))
+            )
             transacciones.append({
                 'id_pago': None,
                 'id_operacion': id_op,
@@ -525,6 +545,10 @@ def filtrar_cobros_y_pagos(
                 'codigo_seguridad': cod_sec,
                 'fecha': v.fecha_venta,
                 'estado_pago': 'PENDIENTE',
+                'estado_entrega': est_entrega_v,
+                'metodo_entrega': (v.metodo_entrega or 'RETIRO').strip().upper() if not rep else None,
+                'fecha_entrega': v.fecha_entrega.isoformat() if (not rep and v.fecha_entrega) else None,
+                'puede_entregar': False,
                 'monto': monto_total,
                 'medio_pago': None,
                 'numero_operacion': None,
@@ -593,6 +617,10 @@ def filtrar_cobros_y_pagos(
                 'codigo_seguridad': cod_sec,
                 'fecha': r.fecha_inicio,
                 'estado_pago': 'PENDIENTE',
+                'estado_entrega': Venta.ENTREGA_NO_APLICA,
+                'metodo_entrega': None,
+                'fecha_entrega': None,
+                'puede_entregar': False,
                 'monto': monto_adeudado,
                 'medio_pago': None,
                 'numero_operacion': None,
@@ -650,6 +678,10 @@ def filtrar_cobros_y_pagos(
                 'codigo_seguridad': cod_sec,
                 'fecha': va.fecha_venta,
                 'estado_pago': 'ANULADO',
+                'estado_entrega': Venta.ENTREGA_NO_APLICA,
+                'metodo_entrega': (va.metodo_entrega or 'RETIRO').strip().upper() if not rep else None,
+                'fecha_entrega': None,
+                'puede_entregar': False,
                 'monto': monto_total,
                 'medio_pago': None,
                 'numero_operacion': None,
@@ -665,8 +697,20 @@ def filtrar_cobros_y_pagos(
             })
 
     # =========================================================================
-    # D. ORDENAMIENTO CRONOLÓGICO Y RESUMEN CONTABLE
+    # D. FILTRO POR ESTADO DE ENTREGA, ORDENAMIENTO Y RESUMEN CONTABLE
     # =========================================================================
+    if estado_entrega_filtro and estado_entrega_filtro != 'TODOS':
+        if estado_entrega_filtro == 'PENDIENTE':
+            transacciones = [
+                t for t in transacciones
+                if t.get('estado_entrega') in (Venta.ENTREGA_PENDIENTE_RETIRO, Venta.ENTREGA_PENDIENTE_ENVIO)
+            ]
+        else:
+            transacciones = [
+                t for t in transacciones
+                if t.get('estado_entrega') == estado_entrega_filtro
+            ]
+
     transacciones.sort(
         key=lambda item: (item['fecha'] or datetime.date.min, item['id_operacion']),
         reverse=True
@@ -1019,6 +1063,8 @@ def calcular_reporte_logistico(
                 "id_ciudad": ciudad_id,
                 "nombre_ciudad": ciudad_nombre,
                 "volumen_envios": 0,
+                "envios_entregados": 0,
+                "envios_pendientes": 0,
                 "recaudacion_logistica": Decimal('0.00'),
                 "facturacion_bruta": Decimal('0.00'),
             }
@@ -1028,6 +1074,11 @@ def calcular_reporte_logistico(
         total_op = subtotal + costo_env
 
         grupos[key]["volumen_envios"] += 1
+        est_ent_v = str(getattr(v, 'estado_entrega', '') or '').strip().upper()
+        if est_ent_v == Venta.ENTREGA_ENTREGADO:
+            grupos[key]["envios_entregados"] += 1
+        elif est_ent_v != Venta.ENTREGA_NO_APLICA:
+            grupos[key]["envios_pendientes"] += 1
         grupos[key]["recaudacion_logistica"] += costo_env
         grupos[key]["facturacion_bruta"] += total_op
 
@@ -1036,6 +1087,8 @@ def calcular_reporte_logistico(
         vol = g["volumen_envios"]
         fact = g["facturacion_bruta"]
         ticket_prom = round(fact / Decimal(str(vol)), 2) if vol > 0 else Decimal('0.00')
+        entregados = g["envios_entregados"]
+        tasa_ent = round((Decimal(str(entregados)) * Decimal('100')) / Decimal(str(vol)), 1) if vol > 0 else Decimal('0.0')
 
         resultado.append({
             "id_provincia": g["id_provincia"],
@@ -1043,6 +1096,9 @@ def calcular_reporte_logistico(
             "id_ciudad": g["id_ciudad"],
             "nombre_ciudad": g["nombre_ciudad"],
             "volumen_envios": vol,
+            "envios_entregados": entregados,
+            "envios_pendientes": g["envios_pendientes"],
+            "tasa_entrega_pct": tasa_ent,
             "recaudacion_logistica": g["recaudacion_logistica"],
             "facturacion_bruta": fact,
             "ticket_promedio": ticket_prom,
@@ -1378,12 +1434,28 @@ def obtener_detalle_compra_notificacion_cliente(*, usuario: Any, codigo_sec: str
     if telefono_local == 'S/N':
         telefono_local = ''
 
+    est_ent_notif = str(getattr(venta, 'estado_entrega', '') or '').strip().upper()
+    if not est_ent_notif:
+        est_ent_notif = Venta.ENTREGA_PENDIENTE_ENVIO if metodo_entrega == 'ENVIO' else Venta.ENTREGA_PENDIENTE_RETIRO
+    entregada_notif = (est_ent_notif == Venta.ENTREGA_ENTREGADO)
+    etiquetas_entrega = {
+        Venta.ENTREGA_ENTREGADO: 'Compra entregada',
+        Venta.ENTREGA_PENDIENTE_RETIRO: 'Lista para retirar en local',
+        Venta.ENTREGA_PENDIENTE_ENVIO: 'Envío en coordinación',
+        Venta.ENTREGA_NO_APLICA: 'No aplica',
+    }
+
     return {
         'codigo_seguridad': venta.codigo_sec,
         'fecha_venta': str(venta.fecha_venta),
         'pagada': pagada,
         'estado_legible': 'Pago acreditado' if pagada else 'Pendiente de abono en local',
         'metodo_entrega': metodo_entrega,
+        'estado_entrega': est_ent_notif,
+        'entregada': entregada_notif,
+        'estado_entrega_legible': etiquetas_entrega.get(est_ent_notif, 'Pendiente'),
+        'fecha_entrega': venta.fecha_entrega.isoformat() if getattr(venta, 'fecha_entrega', None) else None,
+        'observacion_entrega': getattr(venta, 'observacion_entrega', None),
         'medio_pago': medio_pago_nombre,
         'monto_subtotal': str(monto_subtotal),
         'costo_envio': str(costo_envio),
@@ -1528,6 +1600,7 @@ def filtrar_historial_compras_cliente(*, usuario: Any, filtros: dict) -> dict:
     fecha_desde = filtros.get('fecha_desde')
     fecha_hasta = filtros.get('fecha_hasta')
     estado_pago = (filtros.get('estado_pago') or 'TODOS').strip().upper()
+    estado_entrega_filtro = (filtros.get('estado_entrega') or 'TODOS').strip().upper()
     metodo_entrega_filtro = (filtros.get('metodo_entrega') or 'TODOS').strip().upper()
     medio_pago_filtro = (filtros.get('medio_pago') or '').strip().lower()
 
@@ -1596,7 +1669,16 @@ def filtrar_historial_compras_cliente(*, usuario: Any, filtros: dict) -> dict:
     total_pagadas = 0
     total_pendientes = 0
     total_anuladas = 0
+    total_entregadas = 0
+    total_pendientes_entrega = 0
     monto_total_pagado = Decimal('0.00')
+
+    etiquetas_entrega_cli = {
+        Venta.ENTREGA_ENTREGADO: 'Compra entregada',
+        Venta.ENTREGA_PENDIENTE_RETIRO: 'Lista para retirar en local',
+        Venta.ENTREGA_PENDIENTE_ENVIO: 'Envío en coordinación',
+        Venta.ENTREGA_NO_APLICA: 'No aplica',
+    }
 
     for venta in ventas:
         estado_upper = str(venta.estado_venta or '').strip().upper()
@@ -1616,6 +1698,20 @@ def filtrar_historial_compras_cliente(*, usuario: Any, filtros: dict) -> dict:
 
         if estado_pago in ('PAGADO', 'PENDIENTE', 'ANULADO') and estado_norm != estado_pago:
             continue
+
+        metodo_ent_str = str(venta.metodo_entrega or 'RETIRO').strip().upper()
+        est_entrega_val = str(getattr(venta, 'estado_entrega', '') or '').strip().upper()
+        if anulada:
+            est_entrega_val = Venta.ENTREGA_NO_APLICA
+        elif not est_entrega_val:
+            est_entrega_val = Venta.ENTREGA_PENDIENTE_ENVIO if metodo_ent_str == 'ENVIO' else Venta.ENTREGA_PENDIENTE_RETIRO
+
+        if estado_entrega_filtro and estado_entrega_filtro != 'TODOS':
+            if estado_entrega_filtro == 'PENDIENTE':
+                if est_entrega_val not in (Venta.ENTREGA_PENDIENTE_RETIRO, Venta.ENTREGA_PENDIENTE_ENVIO):
+                    continue
+            elif est_entrega_val != estado_entrega_filtro:
+                continue
 
         # Determinar medio de pago, tipo de flujo e instrucciones
         medio_pago_nombre = None
@@ -1671,6 +1767,11 @@ def filtrar_historial_compras_cliente(*, usuario: Any, filtros: dict) -> dict:
         else:
             total_pendientes += 1
 
+        if est_entrega_val == Venta.ENTREGA_ENTREGADO:
+            total_entregadas += 1
+        elif est_entrega_val in (Venta.ENTREGA_PENDIENTE_RETIRO, Venta.ENTREGA_PENDIENTE_ENVIO):
+            total_pendientes_entrega += 1
+
         resultados.append({
             'codigo_seguridad': venta.codigo_sec,
             'fecha_venta': str(venta.fecha_venta),
@@ -1678,7 +1779,12 @@ def filtrar_historial_compras_cliente(*, usuario: Any, filtros: dict) -> dict:
             'pagada': pagada and not anulada,
             'anulada': anulada,
             'estado_legible': estado_legible,
-            'metodo_entrega': str(venta.metodo_entrega or 'RETIRO').strip().upper(),
+            'metodo_entrega': metodo_ent_str,
+            'estado_entrega': est_entrega_val,
+            'entregada': est_entrega_val == Venta.ENTREGA_ENTREGADO,
+            'estado_entrega_legible': etiquetas_entrega_cli.get(est_entrega_val, 'Pendiente'),
+            'fecha_entrega': venta.fecha_entrega.isoformat() if getattr(venta, 'fecha_entrega', None) else None,
+            'observacion_entrega': getattr(venta, 'observacion_entrega', None),
             'medio_pago': medio_pago_nombre,
             'tipo_flujo': tipo_flujo,
             'instrucciones_pago': instrucciones_pago,
@@ -1698,11 +1804,124 @@ def filtrar_historial_compras_cliente(*, usuario: Any, filtros: dict) -> dict:
             'pagadas': total_pagadas,
             'pendientes': total_pendientes,
             'anuladas': total_anuladas,
+            'entregadas': total_entregadas,
+            'pendientes_entrega': total_pendientes_entrega,
             'monto_total_pagado': str(monto_total_pagado.quantize(Decimal('0.01'))),
         },
         'medios_disponibles': sorted(medios_disponibles),
         'resultados': resultados,
     }
+
+
+def buscar_compras_para_entrega(
+    *,
+    codigo_seguridad: Optional[str] = None,
+    dni_cliente: Optional[str] = None,
+    email_cliente: Optional[str] = None,
+    solo_pendientes: bool = False
+) -> List[Dict[str, Any]]:
+    """
+    Selector de solo lectura para la pantalla 'Entregar Compra' (habilitada para
+    Administradores y Técnicos). Localiza compras de productos por código de seguridad,
+    DNI o correo del cliente, devolviendo ficha de validación y listado de productos.
+    """
+    from django.db.models import Q
+
+    cod = (codigo_seguridad or '').strip()
+    dni = (dni_cliente or '').strip()
+    email = (email_cliente or '').strip()
+
+    qs = (
+        Venta.objects.filter(reparacion__isnull=True)
+        .select_related(
+            'id_usuario',
+            'id_usuario__perfilusuario',
+            'id_direccion_envio__id_ciudad__id_provincia__id_pais'
+        )
+        .prefetch_related('detalleventa_set__id_producto', 'pago_set__medio_pago')
+        .exclude(estado_venta__in=['CANCELADA', 'CANCELADO', 'ANULADA', 'ANULADO'])
+        .order_by('-fecha_venta', '-id_venta')
+    )
+
+    if cod:
+        qs = qs.filter(codigo_sec__iexact=cod)
+    if dni:
+        qs = qs.filter(id_usuario__perfilusuario__dni__icontains=dni)
+    if email:
+        qs = qs.filter(id_usuario__email__icontains=email)
+    if solo_pendientes:
+        qs = qs.filter(estado_entrega__in=[Venta.ENTREGA_PENDIENTE_RETIRO, Venta.ENTREGA_PENDIENTE_ENVIO])
+
+    etiquetas = {
+        Venta.ENTREGA_PENDIENTE_RETIRO: 'Pendiente de Retiro en Local',
+        Venta.ENTREGA_PENDIENTE_ENVIO: 'Pendiente de Envío a Domicilio',
+        Venta.ENTREGA_ENTREGADO: 'Entregado',
+        Venta.ENTREGA_NO_APLICA: 'No Aplica',
+    }
+
+    resultados = []
+    for venta in qs[:25]:
+        est_v = str(venta.estado_venta or '').strip().upper()
+        pagos = list(venta.pago_set.all())
+        pagada = est_v in ('PAGADA', 'PAGADO', 'COMPLETADA') or bool(pagos)
+        est_e = str(venta.estado_entrega or Venta.ENTREGA_PENDIENTE_RETIRO).strip().upper()
+        metodo_ent = str(venta.metodo_entrega or 'RETIRO').strip().upper()
+
+        usr = venta.id_usuario
+        perfil = getattr(usr, 'perfilusuario', None) if usr else None
+        nombre_completo = (
+            f"{getattr(perfil, 'nombre', '') or ''} {getattr(perfil, 'apellido', '') or ''}".strip()
+            or getattr(usr, 'email', 'Cliente')
+        )
+
+        medio_pago_nom = None
+        if pagos:
+            ultimo = sorted(pagos, key=lambda p: p.id_pago, reverse=True)[0]
+            medio_pago_nom = ultimo.medio_pago.nombre_medio_pago if ultimo.medio_pago else None
+
+        productos = []
+        total_unidades = 0
+        for det in venta.detalleventa_set.all():
+            cant = int(det.cantidad or 1)
+            total_unidades += cant
+            productos.append({
+                'nombre': getattr(det.id_producto, 'nombre', 'Producto'),
+                'cantidad': cant,
+                'precio_unitario': float(det.precio_unitario or 0),
+                'subtotal': float(det.subtotal or 0),
+            })
+
+        monto_sub = Decimal(str(venta.monto_subtotal or '0.00'))
+        costo_env = Decimal(str(venta.costo_envio or '0.00'))
+
+        resultados.append({
+            'id_venta': venta.id_venta,
+            'codigo_seguridad': venta.codigo_sec or '',
+            'fecha_venta': str(venta.fecha_venta),
+            'estado_venta': 'PAGADA' if pagada else 'PENDIENTE',
+            'pagada': pagada,
+            'metodo_entrega': metodo_ent,
+            'estado_entrega': est_e,
+            'estado_entrega_legible': etiquetas.get(est_e, est_e),
+            'fecha_entrega': venta.fecha_entrega.isoformat() if venta.fecha_entrega else None,
+            'observacion_entrega': venta.observacion_entrega or '',
+            'puede_entregar': bool(pagada and est_e in (Venta.ENTREGA_PENDIENTE_RETIRO, Venta.ENTREGA_PENDIENTE_ENVIO)),
+            'medio_pago': medio_pago_nom or ('Pendiente de abono' if not pagada else 'Mostrador'),
+            'monto_subtotal': float(monto_sub),
+            'costo_envio': float(costo_env),
+            'monto_total': float(monto_sub + costo_env),
+            'direccion_entrega': _formatear_direccion_envio_venta(venta),
+            'total_unidades': total_unidades,
+            'cliente': {
+                'nombre_completo': nombre_completo,
+                'dni': getattr(perfil, 'dni', '') or 'S/D',
+                'email': getattr(usr, 'email', '') or 'S/D',
+                'telefono': getattr(perfil, 'telefono', '') or 'S/D',
+            },
+            'productos': productos,
+        })
+
+    return resultados
 
 
 
@@ -1874,6 +2093,7 @@ def obtener_reporte_inspeccion_ventas_y_arqueo(
     fecha_fin: date,
     canal: str = 'TODAS',
     estado_venta: str = 'TODOS',
+    estado_entrega: str = 'TODOS',
     id_medio_pago: Optional[int] = None,
     buscar: str = ''
 ) -> Dict[str, Any]:
@@ -1951,6 +2171,7 @@ def obtener_reporte_inspeccion_ventas_y_arqueo(
 
     canal_norm = (canal or 'TODAS').strip().upper()
     estado_norm = (estado_venta or 'TODOS').strip().upper()
+    estado_entrega_norm = (estado_entrega or 'TODOS').strip().upper()
     texto_buscar = (buscar or '').strip().lower()
 
     for v in todas_ventas:
@@ -2010,6 +2231,21 @@ def obtener_reporte_inspeccion_ventas_y_arqueo(
             elif estado_norm == 'PENDIENTE' and estado_v != 'PENDIENTE':
                 continue
             elif estado_norm == 'CANCELADA' and estado_v not in ('CANCELADA', 'CANCELADO'):
+                continue
+
+        est_entrega_v = str(getattr(v, 'estado_entrega', '') or '').strip().upper()
+        if estado_v in ('CANCELADA', 'CANCELADO', 'ANULADA', 'ANULADO'):
+            est_entrega_v = Venta.ENTREGA_NO_APLICA
+        elif not est_entrega_v:
+            est_entrega_v = Venta.ENTREGA_ENTREGADO if es_presencial else (
+                Venta.ENTREGA_PENDIENTE_ENVIO if metodo_ent == 'ENVIO' else Venta.ENTREGA_PENDIENTE_RETIRO
+            )
+
+        if estado_entrega_norm != 'TODOS':
+            if estado_entrega_norm == 'PENDIENTE':
+                if est_entrega_v not in (Venta.ENTREGA_PENDIENTE_RETIRO, Venta.ENTREGA_PENDIENTE_ENVIO):
+                    continue
+            elif est_entrega_v != estado_entrega_norm:
                 continue
 
         if id_medio_pago is not None:
@@ -2098,6 +2334,9 @@ def obtener_reporte_inspeccion_ventas_y_arqueo(
             'canal_etiqueta': canal_etiqueta,
             'metodo_entrega': metodo_ent,
             'estado_venta': 'PAGADA' if es_pagada else ('CANCELADA' if estado_v in ('CANCELADA', 'CANCELADO') else 'PENDIENTE'),
+            'estado_entrega': est_entrega_v,
+            'fecha_entrega': v.fecha_entrega.isoformat() if getattr(v, 'fecha_entrega', None) else None,
+            'observacion_entrega': getattr(v, 'observacion_entrega', None),
             'monto_subtotal': float(subtotal_num),
             'costo_envio': float(envio_num),
             'monto_total': float(total_venta_num),
@@ -2309,6 +2548,9 @@ def obtener_reporte_inspeccion_ventas_y_arqueo(
             'total_ventas_pagadas': len(ventas_pagadas),
             'total_ventas_pendientes': len(ventas_pendientes),
             'total_ventas_canceladas': len(ventas_canceladas),
+            'ventas_entregadas': sum(1 for v in ventas_comerciales_serializadas if v['estado_entrega'] == Venta.ENTREGA_ENTREGADO),
+            'ventas_pendientes_retiro': sum(1 for v in ventas_comerciales_serializadas if v['estado_entrega'] == Venta.ENTREGA_PENDIENTE_RETIRO),
+            'ventas_pendientes_envio': sum(1 for v in ventas_comerciales_serializadas if v['estado_entrega'] == Venta.ENTREGA_PENDIENTE_ENVIO),
             'ventas_ultima_semana': ventas_ultima_semana,
             'promedio_ventas_semanales': promedio_ventas_semanales,
             'cantidad_ventas_presenciales': len(ventas_presenciales_list),

@@ -194,11 +194,18 @@ def procesar_compra_virtual(
     longitud_cod = obtener_longitud_codigo_seguridad()
     codigo_seguridad = uuid.uuid4().hex[:longitud_cod].upper()
 
+    estado_entrega_inicial = (
+        Venta.ENTREGA_PENDIENTE_ENVIO
+        if metodo_entrega == 'ENVIO'
+        else Venta.ENTREGA_PENDIENTE_RETIRO
+    )
+
     venta = Venta.objects.create(
         id_usuario=usuario_cliente,
         metodo_entrega=metodo_entrega,
         fecha_venta=timezone.now().date(),
         estado_venta='PENDIENTE',
+        estado_entrega=estado_entrega_inicial,
         codigo_sec=codigo_seguridad,
         monto_subtotal=monto_subtotal,
         costo_envio=costo_envio,
@@ -961,7 +968,28 @@ def registrar_cobro_operacion(
     # Transicionar el estado de la operación a PAGADO
     if isinstance(operacion, Venta):
         operacion.estado_venta = 'PAGADO'
-        operacion.save(update_fields=['estado_venta'])
+        campos_venta_upd = ['estado_venta']
+
+        # Si es una compra de productos (no reparación pura) con retiro/mostrador y se cobra
+        # presencialmente en caja, queda automáticamente marcada como ENTREGADA.
+        es_reparacion_pura = operacion.reparacion_set.exists() and not operacion.detalleventa_set.exists()
+        metodo_ent_upper = str(operacion.metodo_entrega or '').strip().upper()
+        if es_reparacion_pura:
+            operacion.estado_entrega = Venta.ENTREGA_NO_APLICA
+            campos_venta_upd.append('estado_entrega')
+        elif metodo_ent_upper != 'ENVIO':
+            operacion.estado_entrega = Venta.ENTREGA_ENTREGADO
+            operacion.fecha_entrega = timezone.now()
+            operacion.observacion_entrega = (
+                f"Entrega confirmada automáticamente al acreditar cobro presencial en caja "
+                f"({descripcion_medios}) por {usuario_ejecutor.email}."
+            )[:500]
+            campos_venta_upd.extend(['estado_entrega', 'fecha_entrega', 'observacion_entrega'])
+        elif not operacion.estado_entrega or operacion.estado_entrega == Venta.ENTREGA_PENDIENTE_RETIRO:
+            operacion.estado_entrega = Venta.ENTREGA_PENDIENTE_ENVIO
+            campos_venta_upd.append('estado_entrega')
+
+        operacion.save(update_fields=campos_venta_upd)
         try:
             evaluar_beneficio_post_compra(venta=operacion)
         except Exception as e_post:
@@ -1367,6 +1395,112 @@ def alternar_estado_medio_pago(
 # CU-67: REALIZAR VENTA PRESENCIAL (SERVICES)
 # ==============================================================================
 
+@transaction.atomic
+def confirmar_entrega_compra(
+    *,
+    usuario_operador: Usuario,
+    id_venta: int,
+    observacion_entrega: Optional[str] = None,
+    receptor_nombre: Optional[str] = None,
+    receptor_dni: Optional[str] = None
+) -> Venta:
+    """
+    Confirma físicamente la entrega de los productos de una compra (Retiro en local
+    o Envío a domicilio). Solo aplicable sobre compras pagadas que aún se encuentren
+    pendientes de retiro o envío. Registra auditoría en LogSistema y notifica al cliente.
+    """
+    venta = (
+        Venta.objects.select_for_update(of=('self',))
+        .select_related('id_usuario', 'id_usuario__perfilusuario')
+        .prefetch_related('reparacion_set', 'detalleventa_set__id_producto')
+        .filter(id_venta=id_venta)
+        .first()
+    )
+    if not venta:
+        raise ValidationError("No se encontró la compra solicitada para entrega.")
+
+    if venta.reparacion_set.exists() and not venta.detalleventa_set.exists():
+        raise ValidationError(
+            "Esta operación corresponde exclusivamente a una reparación. "
+            "Debe entregarse desde la pestaña 'Entregar Dispositivo'."
+        )
+
+    estado_v = str(venta.estado_venta or '').strip().upper()
+    if estado_v in ('CANCELADA', 'CANCELADO', 'ANULADA', 'ANULADO'):
+        raise ValidationError("No es posible entregar una compra que se encuentra cancelada o anulada.")
+
+    if estado_v not in ('PAGADA', 'PAGADO', 'COMPLETADA'):
+        raise ValidationError(
+            "La compra aún posee un pago pendiente. Debe acreditarse el cobro antes de confirmar la entrega."
+        )
+
+    if str(venta.estado_entrega or '').strip().upper() == Venta.ENTREGA_ENTREGADO:
+        raise ValidationError("Los productos de esta compra ya fueron entregados anteriormente.")
+
+    partes_obs = []
+    if receptor_nombre and receptor_nombre.strip():
+        rec_txt = f"Retira/Recibe: {receptor_nombre.strip()}"
+        if receptor_dni and receptor_dni.strip():
+            rec_txt += f" (DNI {receptor_dni.strip()})"
+        partes_obs.append(rec_txt)
+    elif receptor_dni and receptor_dni.strip():
+        partes_obs.append(f"DNI receptor verificado: {receptor_dni.strip()}")
+
+    if observacion_entrega and observacion_entrega.strip():
+        partes_obs.append(observacion_entrega.strip())
+
+    obs_final = " | ".join(partes_obs) if partes_obs else (
+        "Entrega de compra confirmada en mostrador."
+        if str(venta.metodo_entrega or '').upper() != 'ENVIO'
+        else "Entrega de envío a domicilio confirmada."
+    )
+
+    ahora = timezone.now()
+    venta.estado_entrega = Venta.ENTREGA_ENTREGADO
+    venta.fecha_entrega = ahora
+    venta.observacion_entrega = obs_final[:500]
+    venta.save(update_fields=['estado_entrega', 'fecha_entrega', 'observacion_entrega'])
+
+    LogSistema.objects.create(
+        fecha_hora=ahora,
+        accion="Confirmar Entrega de Compra",
+        detalle=(
+            f"El operador {usuario_operador.id_usuario} ({usuario_operador.email}) confirmó la entrega "
+            f"de la Venta #{venta.id_venta} (Código: {venta.codigo_sec or 'S/N'}, "
+            f"Modalidad: {venta.metodo_entrega}). {obs_final}"
+        )[:1000],
+        tipo="AUDITORIA_VENTA",
+        modulo_origen="sales_app",
+        tabla_afectada="venta",
+        id_registro_afectado=str(venta.id_venta),
+        id_usuario=usuario_operador
+    )
+
+    # Notificar al cliente titular si posee cuenta registrada
+    usr_cli = venta.id_usuario
+    email_cli = (getattr(usr_cli, 'email', '') or '').strip().lower()
+    if usr_cli and email_cli and email_cli not in ('s/n', EMAIL_CONSUMIDOR_FINAL) and 'consumidorfinal' not in email_cli:
+        try:
+            Notificacion.objects.create(
+                id_usuario=usr_cli,
+                mensaje=(
+                    f"¡Tu compra fue entregada con éxito! (Código de seguridad: {venta.codigo_sec}). "
+                    f"Presiona en Ver detalle para consultar el resumen y descargar tu factura."
+                )[:1000],
+                tipo="COMPRA_VIRTUAL",
+                fecha_envio=ahora.date(),
+                leida=False
+            )
+        except Exception as exc_notif:
+            logger.warning(
+                "[Entrega Compra] Advertencia al crear notificación para Venta #%s: %s",
+                venta.id_venta,
+                exc_notif
+            )
+
+    return venta
+
+
 def _obtener_o_crear_consumidor_final() -> Usuario:
     """Recupera o inicializa la cuenta genérica de Consumidor Final."""
     from users_app.models import Usuario, RolUsuario, PerfilUsuario
@@ -1425,12 +1559,15 @@ def crear_venta_presencial(
 
     codigo_seguridad = uuid.uuid4().hex[:10].upper()
 
-    # Paso 8: Instanciar cabecera de Venta en estado PENDIENTE
+    # Paso 8: Instanciar cabecera de Venta en estado PENDIENTE (mostrador queda ENTREGADO al concretarse)
     venta = Venta.objects.create(
         id_usuario=usuario_cliente,
         metodo_entrega='MOSTRADOR',
         fecha_venta=timezone.now().date(),
         estado_venta='PENDIENTE',
+        estado_entrega=Venta.ENTREGA_ENTREGADO,
+        fecha_entrega=timezone.now(),
+        observacion_entrega='Entrega inmediata en mostrador (Venta Presencial).',
         codigo_sec=codigo_seguridad,
         monto_subtotal=Decimal('0.00'),
         costo_envio=Decimal('0.00'),
@@ -1773,7 +1910,8 @@ def cancelar_venta_y_restituir_stock(
                 )
 
     venta.estado_venta = 'CANCELADA'
-    venta.save(update_fields=['estado_venta'])
+    venta.estado_entrega = Venta.ENTREGA_NO_APLICA
+    venta.save(update_fields=['estado_venta', 'estado_entrega'])
 
     # Invalidar de inmediato la preferencia en Mercado Pago para que el link expire
     logs_pref = LogSistema.objects.filter(
@@ -2524,11 +2662,17 @@ def procesar_compra_invitado(
     codigo_seguridad = uuid.uuid4().hex[:10].upper()
 
     # 5. Crear Venta
+    estado_entrega_inv = (
+        Venta.ENTREGA_PENDIENTE_ENVIO
+        if metodo_entrega == 'ENVIO'
+        else Venta.ENTREGA_PENDIENTE_RETIRO
+    )
     venta = Venta.objects.create(
         id_usuario=usuario_sin_cuenta,
         metodo_entrega=metodo_entrega,
         fecha_venta=timezone.now().date(),
         estado_venta='PENDIENTE',
+        estado_entrega=estado_entrega_inv,
         codigo_sec=codigo_seguridad,
         monto_subtotal=monto_subtotal,
         costo_envio=costo_envio,

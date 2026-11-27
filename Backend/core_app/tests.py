@@ -1360,5 +1360,80 @@ class SistemaBackupsNivelesYRotacionTests(TestCase):
             self.archivos_creados.append(res_ok["archivo"])
 
 
+class InicializacionAutomaticaSistemaTests(TestCase):
+    """
+    Pruebas integrales del bootstrap automático idempotente del sistema (`core_app.bootstrap`
+    y comando `inicializar_sistema`).
+    """
+
+    def test_bootstrap_desde_base_limpia_e_idempotencia(self):
+        """
+        Verifica que en una base de datos limpia se creen exactamente los 4 medios de pago
+        solicitados (Transferencia, Efectivo, Mercado Pago QR, Tarjeta), roles, usuarios base,
+        configuraciones maestras y taxonomías, y que una segunda ejecución no duplique nada.
+        """
+        from django.core.management import call_command
+        from io import StringIO
+        from core_app.bootstrap import inicializar_datos_base_sistema
+        from core_app.constantes import CATALOGO_CONFIGURACIONES_SISTEMA, EMAIL_CONSUMIDOR_FINAL
+        from core_app.models import ConfiguracionSistema
+        from sales_app.models import MedioPago
+        from users_app.models import RolUsuario, Usuario
+        from catalog_app.models import TipoDispositivo, Marca, CategoriaProducto
+        from workshop_app.models import CategoriaReparacion
+
+        # Limpiar tablas objetivo para simular primera inicialización desde cero
+        MedioPago.objects.all().delete()
+        ConfiguracionSistema.objects.all().delete()
+        TipoDispositivo.objects.all().delete()
+        Marca.objects.all().delete()
+        CategoriaProducto.objects.all().delete()
+        CategoriaReparacion.objects.all().delete()
+
+        # 1. Primera ejecución: debe crear los 4 medios exactos y todas las configuraciones/taxonomías
+        res1 = inicializar_datos_base_sistema(registrar_log=True)
+
+        self.assertEqual(res1['medios_pago_creados'], 4)
+        self.assertEqual(
+            set(res1['medios_pago_nombres']),
+            {'Transferencia', 'Efectivo', 'Mercado Pago QR', 'Tarjeta'}
+        )
+
+        medios = {m.nombre_medio_pago: m for m in MedioPago.objects.all()}
+        self.assertEqual(medios['Transferencia'].tipo_flujo, MedioPago.FLUJO_TRANSFERENCIA)
+        self.assertEqual(medios['Efectivo'].tipo_flujo, MedioPago.FLUJO_EFECTIVO)
+        self.assertEqual(medios['Mercado Pago QR'].tipo_flujo, MedioPago.FLUJO_MERCADOPAGO)
+        self.assertEqual(medios['Tarjeta'].tipo_flujo, MedioPago.FLUJO_TARJETA)
+        self.assertTrue(all(m.estado for m in medios.values()))
+
+        # Roles y cuentas técnicas internas
+        for cod_rol in ('ADMIN', 'TECNICO', 'CLIENTE'):
+            self.assertTrue(RolUsuario.objects.filter(codigo=cod_rol).exists())
+        self.assertTrue(Usuario.objects.filter(email=EMAIL_CONSUMIDOR_FINAL).exists())
+        self.assertTrue(Usuario.objects.filter(email='S/N').exists())
+        self.assertTrue(Usuario.objects.filter(id_rol__codigo='ADMIN').exists())
+
+        # Configuraciones maestras completas
+        claves_bd = set(ConfiguracionSistema.objects.values_list('clave', flat=True))
+        self.assertTrue(set(CATALOGO_CONFIGURACIONES_SISTEMA.keys()).issubset(claves_bd))
+
+        # Taxonomías operativas
+        self.assertGreater(TipoDispositivo.objects.count(), 0)
+        self.assertGreater(Marca.objects.count(), 0)
+        self.assertGreater(CategoriaProducto.objects.count(), 0)
+        self.assertGreater(CategoriaReparacion.objects.count(), 0)
+
+        # 2. Segunda ejecución (idempotencia): debe crear exactamente 0 registros nuevos
+        res2 = inicializar_datos_base_sistema(registrar_log=True)
+        self.assertEqual(res2['total_creados'], 0)
+        self.assertEqual(MedioPago.objects.count(), 4)
+
+        # 3. Comando de gestión `inicializar_sistema` ejecuta sin errores
+        salida = StringIO()
+        call_command('inicializar_sistema', stdout=salida)
+        self.assertIn('Inicialización completada correctamente', salida.getvalue())
+
+
+
 
 

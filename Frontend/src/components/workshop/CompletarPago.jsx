@@ -1,5 +1,5 @@
 import { useState, useCallback, useMemo, useEffect } from 'react';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import PropTypes from 'prop-types';
 import axios from 'axios';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -7,8 +7,9 @@ import useAuth from '../../context/useAuth';
 
 import { API_BASE_URL } from '../../config/api';
 export default function CompletarPago({ onAlerta }) {
-  const { token } = useAuth();
+  const { user, token } = useAuth();
   const location = useLocation();
+  const navigate = useNavigate();
 
   // ============================================================================
   // ESTADOS DEL MOTOR DE BÚSQUEDA Y FILTRADO CONTABLE (CU-38)
@@ -17,6 +18,7 @@ export default function CompletarPago({ onAlerta }) {
     location.state?.busquedaExacta || location.state?.codigo_sec || ''
   );
   const [estadoFiltro, setEstadoFiltro] = useState('PENDIENTE');
+  const [estadoEntregaFiltro, setEstadoEntregaFiltro] = useState('TODOS');
   const [fechaDesde, setFechaDesde] = useState('');
   const [fechaHasta, setFechaHasta] = useState('');
   const [medioPagoFiltro, setMedioPagoFiltro] = useState('');
@@ -104,6 +106,10 @@ export default function CompletarPago({ onAlerta }) {
       try {
         const queryParams = {
           estado_pago: filtrosOverride.estado_pago !== undefined ? filtrosOverride.estado_pago : estadoFiltro,
+          estado_entrega:
+            filtrosOverride.estado_entrega !== undefined
+              ? filtrosOverride.estado_entrega
+              : (estadoEntregaFiltro !== 'TODOS' ? estadoEntregaFiltro : undefined),
           busqueda_exacta:
             filtrosOverride.busqueda_exacta !== undefined
               ? filtrosOverride.busqueda_exacta
@@ -156,7 +162,7 @@ export default function CompletarPago({ onAlerta }) {
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [token, estadoFiltro, busquedaExacta, fechaDesde, fechaHasta, medioPagoFiltro, dispararMensaje]
+    [token, estadoFiltro, estadoEntregaFiltro, busquedaExacta, fechaDesde, fechaHasta, medioPagoFiltro, dispararMensaje]
   );
 
   // Carga inicial o recepción de búsqueda externa (desde Nueva Reparación, Recepcionar o En Curso)
@@ -231,6 +237,7 @@ export default function CompletarPago({ onAlerta }) {
   const handleLimpiarFiltros = () => {
     setBusquedaExacta('');
     setEstadoFiltro('PENDIENTE');
+    setEstadoEntregaFiltro('TODOS');
     setFechaDesde('');
     setFechaHasta('');
     setMedioPagoFiltro('');
@@ -1302,9 +1309,25 @@ export default function CompletarPago({ onAlerta }) {
                   </div>
                 </div>
 
-                {/* Fila 2: Filtros Temporales (Fecha Desde / Hasta) y Acción */}
+                {/* Fila 2: Estado de Entrega, Filtros Temporales y Acción */}
                 <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 pt-2 border-t border-slate-800 items-end">
-                  <div className="sm:col-span-4">
+                  <div className="sm:col-span-3">
+                    <label className="block text-[11px] font-mono uppercase text-slate-400 mb-1">
+                      Estado de Entrega
+                    </label>
+                    <select
+                      value={estadoEntregaFiltro}
+                      onChange={(e) => setEstadoEntregaFiltro(e.target.value)}
+                      className="w-full bg-[#0F172A] border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-400 font-sans"
+                    >
+                      <option value="TODOS">Todas las Entregas</option>
+                      <option value="PENDIENTE_RETIRO">Pendiente de Retiro</option>
+                      <option value="PENDIENTE_ENVIO">Pendiente de Envío</option>
+                      <option value="ENTREGADO">Entregados</option>
+                    </select>
+                  </div>
+
+                  <div className="sm:col-span-3">
                     <label className="block text-[11px] font-mono uppercase text-slate-400 mb-1">
                       Fecha Desde
                     </label>
@@ -1316,7 +1339,7 @@ export default function CompletarPago({ onAlerta }) {
                     />
                   </div>
 
-                  <div className="sm:col-span-4">
+                  <div className="sm:col-span-3">
                     <label className="block text-[11px] font-mono uppercase text-slate-400 mb-1">
                       Fecha Hasta
                     </label>
@@ -1328,7 +1351,7 @@ export default function CompletarPago({ onAlerta }) {
                     />
                   </div>
 
-                  <div className="sm:col-span-4 flex items-center justify-end gap-2">
+                  <div className="sm:col-span-3 flex items-center justify-end gap-2">
                     <button
                       type="submit"
                       disabled={cargandoLista}
@@ -1447,6 +1470,25 @@ export default function CompletarPago({ onAlerta }) {
                               </span>
                             )}
 
+                            {/* Badge de Estado de Entrega (solo para ventas de productos) */}
+                            {t.estado_entrega && t.estado_entrega !== 'NO_APLICA' && (
+                              <span
+                                className={`px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold border ${
+                                  t.estado_entrega === 'ENTREGADO'
+                                    ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/35'
+                                    : t.estado_entrega === 'PENDIENTE_ENVIO'
+                                    ? 'bg-violet-500/10 text-violet-300 border-violet-500/35'
+                                    : 'bg-cyan-500/10 text-cyan-300 border-cyan-500/35'
+                                }`}
+                              >
+                                {t.estado_entrega === 'ENTREGADO'
+                                  ? '✅ Entregado'
+                                  : t.estado_entrega === 'PENDIENTE_ENVIO'
+                                  ? '🚚 Pendiente de envío'
+                                  : '🏪 Pendiente de retiro'}
+                              </span>
+                            )}
+
                             {/* Badge Interactivo de Medio de Pago */}
                             {t.medio_pago ? (
                               <button
@@ -1523,24 +1565,47 @@ export default function CompletarPago({ onAlerta }) {
                               <span>💳</span>
                               <span>Cobrar en Caja</span>
                             </button>
-                          ) : t.ruta_comprobante ? (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const url = t.ruta_comprobante.startsWith('http')
-                                  ? t.ruta_comprobante
-                                  : `${API_BASE_URL}${t.ruta_comprobante}`;
-                                window.open(url, '_blank', 'noopener,noreferrer');
-                              }}
-                              className="px-4 py-2 rounded-xl bg-slate-800 border border-slate-700 text-slate-300 text-xs font-semibold hover:bg-slate-700 hover:text-white transition-all flex items-center gap-1.5 cursor-pointer font-mono"
-                            >
-                              <span>📄</span>
-                              <span>Factura PDF</span>
-                            </button>
                           ) : (
-                            <span className="text-xs text-slate-500 font-mono italic">
-                              Operación archivada
-                            </span>
+                            <div className="flex flex-wrap items-center gap-2">
+                              {t.puede_entregar && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const esAdminRol = (user?.rol || '').toLowerCase().includes('admin');
+                                    const rutaBase = esAdminRol
+                                      ? '/admin/caja/entregas'
+                                      : '/tecnico/caja/entregar-dispositivo';
+                                    navigate(
+                                      `${rutaBase}?tab=compra&codigo=${encodeURIComponent(t.codigo_seguridad || '')}`
+                                    );
+                                  }}
+                                  className="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black tracking-wide shadow-lg shadow-emerald-500/25 active:scale-95 transition-all flex items-center gap-1.5 cursor-pointer font-mono"
+                                >
+                                  <span>🛍️</span>
+                                  <span>Entregar</span>
+                                </button>
+                              )}
+                              {t.ruta_comprobante && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const url = t.ruta_comprobante.startsWith('http')
+                                      ? t.ruta_comprobante
+                                      : `${API_BASE_URL}${t.ruta_comprobante}`;
+                                    window.open(url, '_blank', 'noopener,noreferrer');
+                                  }}
+                                  className="px-4 py-2 rounded-xl bg-slate-800 border border-slate-700 text-slate-300 text-xs font-semibold hover:bg-slate-700 hover:text-white transition-all flex items-center gap-1.5 cursor-pointer font-mono"
+                                >
+                                  <span>📄</span>
+                                  <span>Factura PDF</span>
+                                </button>
+                              )}
+                              {!t.puede_entregar && !t.ruta_comprobante && (
+                                <span className="text-xs text-slate-500 font-mono italic">
+                                  Operación archivada
+                                </span>
+                              )}
+                            </div>
                           )}
                         </div>
                       </motion.div>

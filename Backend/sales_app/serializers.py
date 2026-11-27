@@ -437,6 +437,12 @@ class FiltroCobrosPagosInputSerializer(serializers.Serializer):
         allow_null=True,
         max_length=50
     )
+    estado_entrega = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        max_length=50
+    )
     fecha_desde = serializers.DateField(
         required=False,
         allow_null=True,
@@ -482,7 +488,7 @@ class FiltroCobrosPagosInputSerializer(serializers.Serializer):
             mutable_data['busqueda_exacta'] = mutable_data.get('buscar')
 
         # Normalizar strings vacíos o 'null' a None
-        for campo in ['codigo_seguridad', 'email_cliente', 'busqueda_exacta', 'estado_pago', 'fecha_desde', 'fecha_hasta', 'medio_pago']:
+        for campo in ['codigo_seguridad', 'email_cliente', 'busqueda_exacta', 'estado_pago', 'estado_entrega', 'fecha_desde', 'fecha_hasta', 'medio_pago']:
             val = mutable_data.get(campo)
             if val in ('', 'null', 'undefined', None):
                 mutable_data[campo] = None
@@ -506,6 +512,16 @@ class FiltroCobrosPagosInputSerializer(serializers.Serializer):
                     'estado_pago': "El estado del pago no es válido. Las opciones admitidas son 'Pendiente', 'Pagado' o 'Anulado'."
                 })
             attrs['estado_pago'] = estado_raw
+
+        # Validación del estado de entrega
+        entrega_raw = (attrs.get('estado_entrega') or '').strip().upper()
+        if entrega_raw:
+            entregas_permitidas = ['TODOS', 'PENDIENTE', 'PENDIENTE_RETIRO', 'PENDIENTE_ENVIO', 'ENTREGADO', 'NO_APLICA']
+            if entrega_raw not in entregas_permitidas:
+                raise serializers.ValidationError({
+                    'estado_entrega': "El estado de entrega indicado no es válido."
+                })
+            attrs['estado_entrega'] = entrega_raw
 
         # Validación cronológica de fechas
         fecha_desde = attrs.get('fecha_desde')
@@ -536,6 +552,10 @@ class TransaccionCobroPagoOutputSerializer(serializers.Serializer):
     codigo_seguridad = serializers.CharField(allow_blank=True)
     fecha = serializers.DateField()
     estado_pago = serializers.CharField()
+    estado_entrega = serializers.CharField(required=False, allow_null=True, allow_blank=True)
+    metodo_entrega = serializers.CharField(required=False, allow_null=True, allow_blank=True)
+    fecha_entrega = serializers.CharField(required=False, allow_null=True, allow_blank=True)
+    puede_entregar = serializers.BooleanField(required=False, default=False)
     monto = serializers.DecimalField(max_digits=12, decimal_places=2)
     medio_pago = serializers.CharField(allow_null=True, allow_blank=True)
     numero_operacion = serializers.CharField(allow_null=True, allow_blank=True)
@@ -706,6 +726,11 @@ class FiltrarHistorialComprasClienteInputSerializer(serializers.Serializer):
         required=False,
         default='TODOS'
     )
+    estado_entrega = serializers.ChoiceField(
+        choices=['TODOS', 'PENDIENTE', 'PENDIENTE_RETIRO', 'PENDIENTE_ENVIO', 'ENTREGADO', ''],
+        required=False,
+        default='TODOS'
+    )
     metodo_entrega = serializers.ChoiceField(
         choices=['TODOS', 'RETIRO', 'ENVIO', ''],
         required=False,
@@ -750,6 +775,11 @@ class HistorialCompraClienteOutputSerializer(serializers.Serializer):
     anulada = serializers.BooleanField()
     estado_legible = serializers.CharField()
     metodo_entrega = serializers.CharField()
+    estado_entrega = serializers.CharField(required=False, allow_null=True)
+    entregada = serializers.BooleanField(required=False, default=False)
+    estado_entrega_legible = serializers.CharField(required=False, allow_null=True)
+    fecha_entrega = serializers.CharField(required=False, allow_null=True)
+    observacion_entrega = serializers.CharField(required=False, allow_null=True)
     medio_pago = serializers.CharField()
     tipo_flujo = serializers.CharField(allow_null=True, required=False)
     instrucciones_pago = serializers.CharField(allow_null=True, required=False)
@@ -850,6 +880,14 @@ class ReporteInspeccionVentasInputSerializer(serializers.Serializer):
     )
     estado_venta = serializers.ChoiceField(
         choices=['TODOS', 'PAGADA', 'PENDIENTE', 'CANCELADA', 'todos', 'pagada', 'pendiente', 'cancelada'],
+        required=False,
+        default='TODOS'
+    )
+    estado_entrega = serializers.ChoiceField(
+        choices=[
+            'TODOS', 'PENDIENTE', 'PENDIENTE_RETIRO', 'PENDIENTE_ENVIO', 'ENTREGADO',
+            'todos', 'pendiente', 'pendiente_retiro', 'pendiente_envio', 'entregado'
+        ],
         required=False,
         default='TODOS'
     )
@@ -1006,9 +1044,28 @@ class ReporteLogisticaItemOutputSerializer(serializers.Serializer):
     id_ciudad = serializers.IntegerField(read_only=True, allow_null=True)
     nombre_ciudad = serializers.CharField(read_only=True)
     volumen_envios = serializers.IntegerField(read_only=True)
+    envios_entregados = serializers.IntegerField(read_only=True, default=0)
+    envios_pendientes = serializers.IntegerField(read_only=True, default=0)
+    tasa_entrega_pct = serializers.DecimalField(max_digits=5, decimal_places=1, read_only=True, default=Decimal('0.0'))
     recaudacion_logistica = serializers.DecimalField(max_digits=12, decimal_places=2, read_only=True)
     facturacion_bruta = serializers.DecimalField(max_digits=12, decimal_places=2, read_only=True)
     ticket_promedio = serializers.DecimalField(max_digits=12, decimal_places=2, read_only=True)
+
+
+class BuscarCompraEntregaInputSerializer(serializers.Serializer):
+    """Aduana de entrada para buscar compras aptas para entrega física (Admin y Técnico)."""
+    codigo_seguridad = serializers.CharField(max_length=100, required=False, allow_blank=True, default='')
+    dni_cliente = serializers.CharField(max_length=50, required=False, allow_blank=True, default='')
+    email_cliente = serializers.CharField(max_length=150, required=False, allow_blank=True, default='')
+    solo_pendientes = serializers.BooleanField(required=False, default=False)
+
+
+class ConfirmarEntregaCompraInputSerializer(serializers.Serializer):
+    """Aduana de entrada para confirmar la entrega física de una compra."""
+    id_venta = serializers.IntegerField(required=False, min_value=1)
+    observacion_entrega = serializers.CharField(max_length=500, required=False, allow_blank=True, allow_null=True, default='')
+    receptor_nombre = serializers.CharField(max_length=120, required=False, allow_blank=True, allow_null=True, default='')
+    receptor_dni = serializers.CharField(max_length=40, required=False, allow_blank=True, allow_null=True, default='')
 
 
 

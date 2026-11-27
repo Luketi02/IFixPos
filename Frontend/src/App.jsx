@@ -159,6 +159,7 @@ function App() {
                 <Route path="/tecnico/cobros" element={<TechnicianModuleScreen forcedModule="cobros" />} />
                 <Route path="/caja/venta-presencial" element={<VentaPresencialScreen />} />
                 <Route path="/tecnico/caja/entregar-dispositivo" element={<TechnicianModuleScreen forcedModule="entregar-dispositivo" />} />
+                <Route path="/admin/caja/entregas" element={<TechnicianModuleScreen forcedModule="entregar-dispositivo" />} />
                 <Route path="/tecnico/caja/registrar-compra" element={<TechnicianModuleScreen forcedModule="registrar-compra" />} />
                 <Route path="/tecnico/caja/recepcionar-dispositivo" element={<TechnicianModuleScreen forcedModule="recepcionar-dispositivo" />} />
                 <Route path="/tecnico/insumos/recepcionar-compra" element={<TechnicianModuleScreen forcedModule="recepcionar-compra" />} />

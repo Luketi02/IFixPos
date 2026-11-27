@@ -689,6 +689,8 @@ export default function NotificationBell() {
                         {/* 1. BLOQUE PROTAGONISTA: PASOS A SEGUIR */}
                         <div
                           className={`rounded-xl p-4 border space-y-2 ${
+                            notificacionSeleccionada.datos_compra.entregada ||
+                            notificacionSeleccionada.datos_compra.estado_entrega === 'ENTREGADO' ||
                             notificacionSeleccionada.datos_compra.metodo_entrega === 'RETIRO'
                               ? 'bg-emerald-500/10 border-emerald-500/40'
                               : 'bg-cyan-500/10 border-cyan-500/40'
@@ -696,14 +698,39 @@ export default function NotificationBell() {
                         >
                           <div className="flex items-center gap-2">
                             <span className="text-lg">
-                              {notificacionSeleccionada.datos_compra.metodo_entrega === 'RETIRO' ? '🏬' : '🚚'}
+                              {notificacionSeleccionada.datos_compra.entregada ||
+                              notificacionSeleccionada.datos_compra.estado_entrega === 'ENTREGADO'
+                                ? '✅'
+                                : notificacionSeleccionada.datos_compra.metodo_entrega === 'RETIRO'
+                                  ? '🏬'
+                                  : '🚚'}
                             </span>
                             <span className="text-xs font-extrabold uppercase tracking-wider text-white">
-                              Pasos a seguir
+                              {notificacionSeleccionada.datos_compra.entregada ||
+                              notificacionSeleccionada.datos_compra.estado_entrega === 'ENTREGADO'
+                                ? 'Compra entregada • Operación finalizada'
+                                : 'Pasos a seguir'}
                             </span>
                           </div>
 
-                          {notificacionSeleccionada.datos_compra.metodo_entrega === 'RETIRO' ? (
+                          {notificacionSeleccionada.datos_compra.entregada ||
+                          notificacionSeleccionada.datos_compra.estado_entrega === 'ENTREGADO' ? (
+                            <div className="space-y-1.5 text-xs leading-relaxed">
+                              <p className="text-emerald-200 font-bold text-sm">
+                                ¡Los productos de tu compra ya fueron entregados!
+                              </p>
+                              <p className="text-slate-200">
+                                Tu operación se encuentra cerrada. Podés consultar el historial de compras
+                                o descargar tu comprobante fiscal cuando lo necesites.
+                              </p>
+                              {notificacionSeleccionada.datos_compra.fecha_entrega && (
+                                <p className="text-[11px] text-emerald-300 font-mono pt-1 border-t border-emerald-500/20">
+                                  📅 Entregada el:{' '}
+                                  {new Date(notificacionSeleccionada.datos_compra.fecha_entrega).toLocaleString('es-AR')}
+                                </p>
+                              )}
+                            </div>
+                          ) : notificacionSeleccionada.datos_compra.metodo_entrega === 'RETIRO' ? (
                             <div className="space-y-2 text-xs leading-relaxed">
                               <p className="text-emerald-200 font-bold text-sm">
                                 ¡Tu compra ya está lista en el local esperando a que la retires!

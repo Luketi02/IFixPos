@@ -1426,6 +1426,7 @@ class ReporteInspeccionVentasApi(APIView):
                 fecha_fin=f_fin,
                 canal=datos.get('canal', 'TODAS'),
                 estado_venta=datos.get('estado_venta', 'TODOS'),
+                estado_entrega=datos.get('estado_entrega', 'TODOS'),
                 id_medio_pago=datos.get('id_medio_pago'),
                 buscar=datos.get('buscar', '')
             )
@@ -1495,4 +1496,82 @@ class DescargarFacturaPorCodigoApi(APIView):
                 {"error": f"Inconveniente al recuperar el comprobante PDF: {str(e)}"},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
+
+
+class EntregarCompraApi(APIView):
+    """
+    Centro de Entregas de Compras (habilitado para Administradores y Técnicos).
+    - GET: Busca compras por código de seguridad, DNI o correo del cliente.
+    - POST: Confirma físicamente la entrega de los productos al cliente.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def _exigir_operador(self, user):
+        rol = getattr(user, 'id_rol', None) or getattr(user, 'rol', None)
+        codigo_rol = (getattr(rol, 'codigo', '') or '').upper()
+        nombre_rol = (getattr(rol, 'nombre_rol', '') or '').lower()
+        if codigo_rol not in ('ADMIN', 'TECNICO') and nombre_rol not in ('administrador', 'técnico', 'tecnico'):
+            raise PermissionDenied("Solo Administradores y Técnicos pueden gestionar entregas de compras.")
+
+    def get(self, request):
+        self._exigir_operador(request.user)
+        from sales_app.serializers import BuscarCompraEntregaInputSerializer
+        from sales_app.selectors import buscar_compras_para_entrega
+
+        serializer = BuscarCompraEntregaInputSerializer(data=request.query_params)
+        serializer.is_valid(raise_exception=True)
+        datos = serializer.validated_data
+
+        resultados = buscar_compras_para_entrega(
+            codigo_seguridad=datos.get('codigo_seguridad'),
+            dni_cliente=datos.get('dni_cliente'),
+            email_cliente=datos.get('email_cliente'),
+            solo_pendientes=datos.get('solo_pendientes', False),
+        )
+        return Response({
+            'total': len(resultados),
+            'resultados': resultados,
+        }, status=status.HTTP_200_OK)
+
+    def post(self, request, id_venta=None):
+        self._exigir_operador(request.user)
+        from sales_app.serializers import ConfirmarEntregaCompraInputSerializer
+        from sales_app.services import confirmar_entrega_compra
+        from sales_app.selectors import buscar_compras_para_entrega
+
+        serializer = ConfirmarEntregaCompraInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        datos = serializer.validated_data
+
+        id_venta_objetivo = id_venta or datos.get('id_venta')
+        if not id_venta_objetivo:
+            return Response(
+                {"error": "Debe indicar la venta cuya entrega desea confirmar."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        try:
+            venta = confirmar_entrega_compra(
+                usuario_operador=request.user,
+                id_venta=int(id_venta_objetivo),
+                observacion_entrega=datos.get('observacion_entrega'),
+                receptor_nombre=datos.get('receptor_nombre'),
+                receptor_dni=datos.get('receptor_dni'),
+            )
+        except DjangoValidationError as e:
+            msg = e.messages[0] if hasattr(e, 'messages') else str(e)
+            return Response({"error": msg}, status=status.HTTP_400_BAD_REQUEST)
+
+        detalle_actualizado = buscar_compras_para_entrega(codigo_seguridad=venta.codigo_sec)
+        compra_data = detalle_actualizado[0] if detalle_actualizado else {
+            'id_venta': venta.id_venta,
+            'codigo_seguridad': venta.codigo_sec,
+            'estado_entrega': venta.estado_entrega,
+            'fecha_entrega': venta.fecha_entrega.isoformat() if venta.fecha_entrega else None,
+            'observacion_entrega': venta.observacion_entrega or '',
+        }
+        return Response({
+            "mensaje": "Entrega de compra confirmada con éxito.",
+            "compra": compra_data,
+        }, status=status.HTTP_200_OK)
 

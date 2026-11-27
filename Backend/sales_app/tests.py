@@ -3680,6 +3680,185 @@ class MediosPagoFlujosYHistorialClienteTests(TestCase):
         self.assertFalse(res_busq.data['resultados'][0]['puede_descargar_factura'])
 
 
+class EntregaComprasYMetricasTests(TestCase):
+    """
+    Pruebas integrales del seguimiento logístico de entregas de compras:
+    - Cobro presencial en caja de compra con retiro marca ENTREGADO automáticamente.
+    - Búsqueda por Código/DNI/Correo y confirmación de entrega habilitada para Técnico y Admin.
+    - Notificación automática al cliente y actualización en filtros de Cobros, Historial y Reportes.
+    """
+
+    def setUp(self):
+        self.client = APIClient()
+        self.hoy = timezone.now().date()
+        self.rol_admin, _ = RolUsuario.objects.get_or_create(codigo='ADMIN', defaults={'nombre_rol': 'Administrador'})
+        self.rol_tecnico, _ = RolUsuario.objects.get_or_create(codigo='TECNICO', defaults={'nombre_rol': 'Técnico'})
+        self.rol_cliente, _ = RolUsuario.objects.get_or_create(codigo='CLIENTE', defaults={'nombre_rol': 'Cliente'})
+
+        self.admin = Usuario.objects.create(
+            email='admin.entregas.test@ifixpos.com',
+            fecha_registro=self.hoy,
+            is_active=True,
+            id_rol=self.rol_admin
+        )
+        self.tecnico = Usuario.objects.create(
+            email='tecnico.entregas.test@ifixpos.com',
+            fecha_registro=self.hoy,
+            is_active=True,
+            id_rol=self.rol_tecnico
+        )
+        self.cliente = Usuario.objects.create(
+            email='cliente.entregas.test@ifixpos.com',
+            fecha_registro=self.hoy,
+            is_active=True,
+            id_rol=self.rol_cliente
+        )
+        PerfilUsuario.objects.create(
+            id_usuario=self.cliente,
+            nombre='Lucía',
+            apellido='Fernández',
+            dni='38999111',
+            telefono='+5493764112233'
+        )
+
+    def test_cobro_presencial_marca_entregado_y_tecnico_confirma_entrega_compra_online(self):
+        """
+        1) Cobrar una compra de retiro en caja la marca ENTREGADO automáticamente.
+        2) Una compra pagada online queda PENDIENTE_RETIRO y el Técnico puede localizarla
+           por DNI/Correo/Código y confirmar su entrega.
+        """
+        from sales_app.models import Venta, DetalleVenta, MedioPago, Pago
+        from catalog_app.models import Producto
+        from core_app.models import Notificacion
+
+        prod = Producto.objects.create(
+            nombre='Auricular Bluetooth Pro Test',
+            descripcion='Producto para prueba de entregas',
+            precio_venta=Decimal('30000.00'),
+            estado=True,
+            apto_venta=True,
+            apto_reparacion=False,
+            apto_consumible=False,
+            modulo_automatico=False
+        )
+        medio_ef, _ = MedioPago.objects.get_or_create(
+            nombre_medio_pago='Efectivo Entrega Test',
+            defaults={'codigo': 'EFECTIVO', 'tipo_flujo': 'EFECTIVO', 'recargo': Decimal('0.00'), 'estado': True}
+        )
+        medio_mp, _ = MedioPago.objects.get_or_create(
+            nombre_medio_pago='Mercado Pago QR Entrega Test',
+            defaults={'codigo': 'MP', 'tipo_flujo': 'MERCADOPAGO', 'recargo': Decimal('0.00'), 'estado': True}
+        )
+
+        # Caso 1: Compra pendiente con RETIRO cobrada en mostrador por técnico -> ENTREGADO automático
+        v_efectivo = Venta.objects.create(
+            codigo_sec='ENT-EFE-01',
+            metodo_entrega='RETIRO',
+            fecha_venta=self.hoy,
+            estado_venta='PENDIENTE',
+            estado_entrega=Venta.ENTREGA_PENDIENTE_RETIRO,
+            monto_subtotal=Decimal('30000.00'),
+            costo_envio=Decimal('0.00'),
+            id_usuario=self.cliente
+        )
+        DetalleVenta.objects.create(
+            id_venta=v_efectivo,
+            id_producto=prod,
+            cantidad=1,
+            precio_unitario=Decimal('30000.00'),
+            subtotal=Decimal('30000.00')
+        )
+
+        self.client.force_authenticate(user=self.tecnico)
+        res_cobro_ef = self.client.post(
+            f'/api/sales/pagos/completar/{v_efectivo.codigo_sec}/',
+            {
+                'medio_pago': 'EFECTIVO',
+                'monto_pagado': '30000.00',
+            },
+            format='json'
+        )
+        self.assertEqual(res_cobro_ef.status_code, status.HTTP_201_CREATED)
+        v_efectivo.refresh_from_db()
+        self.assertEqual(v_efectivo.estado_entrega, Venta.ENTREGA_ENTREGADO)
+        self.assertIsNotNone(v_efectivo.fecha_entrega)
+
+        # Caso 2: Compra pagada online (MP) queda PENDIENTE_RETIRO hasta que Técnico confirma entrega
+        v_mp = Venta.objects.create(
+            codigo_sec='ENT-MP-02',
+            metodo_entrega='RETIRO',
+            fecha_venta=self.hoy,
+            estado_venta='PAGADA',
+            estado_entrega=Venta.ENTREGA_PENDIENTE_RETIRO,
+            monto_subtotal=Decimal('30000.00'),
+            costo_envio=Decimal('0.00'),
+            id_usuario=self.cliente
+        )
+        DetalleVenta.objects.create(
+            id_venta=v_mp,
+            id_producto=prod,
+            cantidad=1,
+            precio_unitario=Decimal('30000.00'),
+            subtotal=Decimal('30000.00')
+        )
+        Pago.objects.create(
+            id_venta=v_mp,
+            medio_pago=medio_mp,
+            monto_pagado=Decimal('30000.00'),
+            fecha_pago=self.hoy,
+            detalle='Pago acreditado vía Mercado Pago'
+        )
+
+        # Técnico busca por DNI y encuentra v_mp pendiente de entrega
+        self.client.force_authenticate(user=self.tecnico)
+        res_buscar = self.client.get('/api/sales/compras/entregar/?dni_cliente=38999111&solo_pendientes=true')
+        self.assertEqual(res_buscar.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_buscar.data['total'], 1)
+        self.assertEqual(res_buscar.data['resultados'][0]['codigo_seguridad'], 'ENT-MP-02')
+        self.assertTrue(res_buscar.data['resultados'][0]['puede_entregar'])
+
+        # Filtro estado_entrega en Cobros y Pagos funciona para Técnico
+        res_cobros = self.client.get('/api/sales/pagos/filtrar/?estado_pago=PAGADO&estado_entrega=PENDIENTE_RETIRO')
+        self.assertEqual(res_cobros.status_code, status.HTTP_200_OK)
+        cods_cobros = [t['codigo_seguridad'] for t in res_cobros.data['resultados']]
+        self.assertIn('ENT-MP-02', cods_cobros)
+        self.assertNotIn('ENT-EFE-01', cods_cobros)
+
+        # Técnico confirma entrega física
+        res_confirmar = self.client.post(
+            f'/api/sales/compras/entregar/{v_mp.id_venta}/',
+            {
+                'receptor_nombre': 'Lucía Fernández',
+                'receptor_dni': '38999111',
+                'observacion_entrega': 'Verificado en mostrador.'
+            },
+            format='json'
+        )
+        self.assertEqual(res_confirmar.status_code, status.HTTP_200_OK)
+        v_mp.refresh_from_db()
+        self.assertEqual(v_mp.estado_entrega, Venta.ENTREGA_ENTREGADO)
+        self.assertTrue(
+            Notificacion.objects.filter(
+                id_usuario=self.cliente,
+                mensaje__icontains='ENT-MP-02'
+            ).exists()
+        )
+
+        # Cliente consulta su historial y ambas aparecen como entregadas
+        self.client.force_authenticate(user=self.cliente)
+        res_hist = self.client.get('/api/sales/compras/mis-compras/?estado_entrega=ENTREGADO')
+        self.assertEqual(res_hist.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_hist.data['total_compras'], 2)
+        self.assertTrue(all(c['entregada'] for c in res_hist.data['resultados']))
+
+        # Admin consulta reporte de ventas y arqueo con KPIs de entregas actualizados
+        self.client.force_authenticate(user=self.admin)
+        res_rep = self.client.get('/api/sales/reportes/ventas/?estado_entrega=ENTREGADO')
+        self.assertEqual(res_rep.status_code, status.HTTP_200_OK)
+        self.assertGreaterEqual(res_rep.data['kpis_ventas']['ventas_entregadas'], 2)
+
+
+
 
 
 

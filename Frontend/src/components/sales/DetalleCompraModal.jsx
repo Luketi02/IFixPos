@@ -22,6 +22,9 @@ export default function DetalleCompraModal({ isOpen, onClose, compra }) {
   const esEnvio = String(compra.metodo_entrega || '').toUpperCase() === 'ENVIO';
   const esPagada = Boolean(compra.pagada);
   const esAnulada = Boolean(compra.anulada);
+  const esEntregada = Boolean(
+    compra.entregada || String(compra.estado_entrega || '').toUpperCase() === 'ENTREGADO'
+  );
 
   const copiarCodigo = async () => {
     if (!compra.codigo_seguridad) return;
@@ -145,8 +148,28 @@ export default function DetalleCompraModal({ isOpen, onClose, compra }) {
             </div>
           </div>
 
-          {/* Pasos a seguir */}
-          {!esAnulada && (
+          {/* Estado de Entrega / Pasos a seguir */}
+          {!esAnulada && esEntregada ? (
+            <div className="mt-4 p-4 rounded-xl border bg-emerald-500/10 border-emerald-500/35 space-y-2">
+              <div className="flex items-center gap-2">
+                <span className="text-lg">✅</span>
+                <h4 className="text-xs font-extrabold uppercase tracking-wider text-emerald-300">
+                  Compra Entregada • Operación Finalizada
+                </h4>
+              </div>
+              <div className="text-xs text-slate-200 leading-relaxed space-y-1.5">
+                <p>
+                  Los productos de tu compra ya fueron entregados correctamente.
+                  {compra.puede_descargar_factura && ' Podés descargar tu factura PDF oficial cuando lo necesites.'}
+                </p>
+                {compra.fecha_entrega && (
+                  <p className="text-emerald-200 font-semibold font-mono text-[11px]">
+                    📅 Entregada el: {new Date(compra.fecha_entrega).toLocaleString('es-AR')}
+                  </p>
+                )}
+              </div>
+            </div>
+          ) : !esAnulada && (
             <div
               className={`mt-4 p-4 rounded-xl border space-y-2 ${
                 esEnvio

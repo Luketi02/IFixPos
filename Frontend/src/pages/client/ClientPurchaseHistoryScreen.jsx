@@ -32,6 +32,8 @@ export default function ClientPurchaseHistoryScreen() {
     pagadas: 0,
     pendientes: 0,
     anuladas: 0,
+    entregadas: 0,
+    pendientes_entrega: 0,
     monto_total_pagado: '0.00'
   });
   const [mediosDisponibles, setMediosDisponibles] = useState([]);
@@ -43,6 +45,7 @@ export default function ClientPurchaseHistoryScreen() {
   const [fechaDesde, setFechaDesde] = useState('');
   const [fechaHasta, setFechaHasta] = useState('');
   const [estadoPago, setEstadoPago] = useState('TODOS');
+  const [estadoEntrega, setEstadoEntrega] = useState('TODOS');
   const [metodoEntrega, setMetodoEntrega] = useState('TODOS');
   const [medioPago, setMedioPago] = useState('');
 
@@ -65,6 +68,7 @@ export default function ClientPurchaseHistoryScreen() {
       const fDesde = override ? override.fechaDesde : fechaDesde;
       const fHasta = override ? override.fechaHasta : fechaHasta;
       const fEstado = override ? override.estadoPago : estadoPago;
+      const fEstadoEntrega = override ? override.estadoEntrega : estadoEntrega;
       const fEntrega = override ? override.metodoEntrega : metodoEntrega;
       const fMedio = override ? override.medioPago : medioPago;
 
@@ -81,6 +85,7 @@ export default function ClientPurchaseHistoryScreen() {
         if (fDesde) params.fecha_desde = fDesde;
         if (fHasta) params.fecha_hasta = fHasta;
         if (fEstado && fEstado !== 'TODOS') params.estado_pago = fEstado;
+        if (fEstadoEntrega && fEstadoEntrega !== 'TODOS') params.estado_entrega = fEstadoEntrega;
         if (fEntrega && fEntrega !== 'TODOS') params.metodo_entrega = fEntrega;
         if (fMedio) params.medio_pago = fMedio;
 
@@ -110,7 +115,7 @@ export default function ClientPurchaseHistoryScreen() {
         setCargando(false);
       }
     },
-    [token, busqueda, fechaDesde, fechaHasta, estadoPago, metodoEntrega, medioPago]
+    [token, busqueda, fechaDesde, fechaHasta, estadoPago, estadoEntrega, metodoEntrega, medioPago]
   );
 
   // Carga inicial
@@ -120,6 +125,7 @@ export default function ClientPurchaseHistoryScreen() {
       fechaDesde: '',
       fechaHasta: '',
       estadoPago: 'TODOS',
+      estadoEntrega: 'TODOS',
       metodoEntrega: 'TODOS',
       medioPago: ''
     });
@@ -136,6 +142,7 @@ export default function ClientPurchaseHistoryScreen() {
     setFechaDesde('');
     setFechaHasta('');
     setEstadoPago('TODOS');
+    setEstadoEntrega('TODOS');
     setMetodoEntrega('TODOS');
     setMedioPago('');
     consultarHistorial({
@@ -143,6 +150,7 @@ export default function ClientPurchaseHistoryScreen() {
       fechaDesde: '',
       fechaHasta: '',
       estadoPago: 'TODOS',
+      estadoEntrega: 'TODOS',
       metodoEntrega: 'TODOS',
       medioPago: ''
     });
@@ -153,6 +161,7 @@ export default function ClientPurchaseHistoryScreen() {
       fechaDesde ||
       fechaHasta ||
       estadoPago !== 'TODOS' ||
+      estadoEntrega !== 'TODOS' ||
       metodoEntrega !== 'TODOS' ||
       medioPago
   );
@@ -330,6 +339,22 @@ export default function ClientPurchaseHistoryScreen() {
 
                 <div>
                   <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
+                    Estado de Entrega
+                  </label>
+                  <select
+                    value={estadoEntrega}
+                    onChange={(e) => setEstadoEntrega(e.target.value)}
+                    className={`${FILTER_CLASS} cursor-pointer`}
+                  >
+                    <option value="TODOS">Todas las entregas</option>
+                    <option value="ENTREGADO">Entregadas</option>
+                    <option value="PENDIENTE_RETIRO">Pendiente de retiro en local</option>
+                    <option value="PENDIENTE_ENVIO">Pendiente de envío a domicilio</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
                     Modalidad de Entrega
                   </label>
                   <select
@@ -470,16 +495,32 @@ export default function ClientPurchaseHistoryScreen() {
                                 </p>
                               </td>
                               <td className="py-3.5 px-4 whitespace-nowrap">
-                                <span
-                                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
-                                    esEnvio
-                                      ? 'bg-violet-500/15 text-violet-300 border-violet-500/30'
-                                      : 'bg-cyan-500/10 text-cyan-300 border-cyan-500/25'
-                                  }`}
-                                >
-                                  <span>{esEnvio ? '🚚' : '🏪'}</span>
-                                  <span>{esEnvio ? 'Envío' : 'Retiro'}</span>
-                                </span>
+                                <div className="flex flex-col gap-1 items-start">
+                                  <span
+                                    className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
+                                      compra.entregada || compra.estado_entrega === 'ENTREGADO'
+                                        ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                                        : esEnvio
+                                          ? 'bg-violet-500/15 text-violet-300 border-violet-500/30'
+                                          : 'bg-cyan-500/10 text-cyan-300 border-cyan-500/25'
+                                    }`}
+                                  >
+                                    <span>
+                                      {compra.entregada || compra.estado_entrega === 'ENTREGADO'
+                                        ? '✅'
+                                        : esEnvio
+                                          ? '🚚'
+                                          : '🏪'}
+                                    </span>
+                                    <span>
+                                      {compra.entregada || compra.estado_entrega === 'ENTREGADO'
+                                        ? 'Entregada'
+                                        : esEnvio
+                                          ? 'Envío pendiente'
+                                          : 'Retiro pendiente'}
+                                    </span>
+                                  </span>
+                                </div>
                               </td>
                               <td className="py-3.5 px-4 text-slate-200 font-medium whitespace-nowrap">
                                 {compra.medio_pago}

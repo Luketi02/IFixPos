@@ -2,19 +2,23 @@ from django.core.cache import cache
 from django.http import JsonResponse
 from rest_framework import status
 
+from core_app.bootstrap import asegurar_sistema_inicializado_en_arranque
+
 
 class ModoMantenimientoMiddleware:
     """
     Middleware que verifica si el sistema se encuentra en 'Modo Mantenimiento'
     durante operaciones críticas de restauración de base de datos (CU-23).
-    Si está activo, bloquea solicitudes entrantes con HTTP 503, permitiendo únicamente
-    operaciones administrativas de copias de seguridad.
+    Además, en el primer request del proceso garantiza una única verificación
+    idempotente de los datos maestros iniciales del sistema.
     """
 
     def __init__(self, get_response):
         self.get_response = get_response
 
     def __call__(self, request):
+        asegurar_sistema_inicializado_en_arranque()
+
         if cache.get('MAINTENANCE_MODE'):
             # Permitir rutas exclusivas de restauración o health check si fuera necesario
             if not request.path.startswith('/api/core/backups/'):

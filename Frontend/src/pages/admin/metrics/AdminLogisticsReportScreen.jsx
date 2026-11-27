@@ -256,6 +256,8 @@ export default function AdminLogisticsReportScreen() {
     }
 
     let volumenTotal = 0;
+    let enviosEntregadosTotal = 0;
+    let enviosPendientesTotal = 0;
     let recaudacionLogisticaTotal = 0;
     let facturacionBrutaTotal = 0;
     let zonaTopVolumen = null;
@@ -263,10 +265,14 @@ export default function AdminLogisticsReportScreen() {
 
     datosReporte.forEach((item) => {
       const vol = Number(item.volumen_envios) || 0;
+      const ent = Number(item.envios_entregados) || 0;
+      const pend = Number(item.envios_pendientes) || 0;
       const rec = Number(item.recaudacion_logistica) || 0;
       const fact = Number(item.facturacion_bruta) || 0;
 
       volumenTotal += vol;
+      enviosEntregadosTotal += ent;
+      enviosPendientesTotal += pend;
       recaudacionLogisticaTotal += rec;
       facturacionBrutaTotal += fact;
 
@@ -280,10 +286,14 @@ export default function AdminLogisticsReportScreen() {
 
     const ticketPromedioGlobal = volumenTotal > 0 ? facturacionBrutaTotal / volumenTotal : 0;
     const fletePromedio = volumenTotal > 0 ? recaudacionLogisticaTotal / volumenTotal : 0;
+    const tasaEntregaGlobal = volumenTotal > 0 ? (enviosEntregadosTotal / volumenTotal) * 100 : 0;
 
     return {
       totalZonas: datosReporte.length,
       volumenTotal,
+      enviosEntregadosTotal,
+      enviosPendientesTotal,
+      tasaEntregaGlobal,
       recaudacionLogisticaTotal,
       facturacionBrutaTotal,
       ticketPromedioGlobal,
@@ -935,6 +945,7 @@ export default function AdminLogisticsReportScreen() {
                         <th className="py-3 px-5">Provincia de Destino</th>
                         <th className="py-3 px-4">Ciudad / Localidad</th>
                         <th className="py-3 px-4 text-center">Volumen de Envíos</th>
+                        <th className="py-3 px-4 text-center">Entregados / Pend.</th>
                         <th className="py-3 px-4 text-center">% de Participación</th>
                         <th className="py-3 px-4 text-right">Recaudación Fletes</th>
                         <th className="py-3 px-4 text-right">Facturación Bruta</th>
@@ -972,6 +983,18 @@ export default function AdminLogisticsReportScreen() {
                             {/* Volumen de Envíos */}
                             <td className="py-3.5 px-4 font-mono font-bold text-center text-slate-200">
                               {item.volumen_envios}
+                            </td>
+
+                            {/* Estado de Entregas */}
+                            <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1.5 text-[11px] font-mono">
+                                <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-bold">
+                                  ✓ {Number(item.envios_entregados) || 0}
+                                </span>
+                                <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 font-bold">
+                                  ⏳ {Number(item.envios_pendientes) || 0}
+                                </span>
+                              </div>
                             </td>
 
                             {/* % Participación */}
