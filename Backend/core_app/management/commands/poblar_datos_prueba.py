@@ -1,10 +1,11 @@
 import random
-from datetime import date, timedelta, time
+from datetime import date, datetime, timedelta, time
 from decimal import Decimal
 
 from django.core.management.base import BaseCommand
 from django.db import transaction
 from django.contrib.auth.hashers import make_password
+from django.utils import timezone
 
 from users_app.models import Usuario, RolUsuario, PerfilUsuario
 from geo_app.models import Pais, Provincia, Ciudad, Direccion
@@ -454,28 +455,28 @@ class Command(BaseCommand):
 
             # Bitácora (Trazabilidad y disciplina - CU-74)
             BitacoraReparacion.objects.create(
-                fecha_hora=time(10, 30),
+                fecha_hora=timezone.make_aware(datetime.combine(f_inicio, time(10, 30))),
                 estado_alcanzado=1,  # Ingreso
                 comentario="Recepción física y registro técnico de ingreso.",
                 id_reparacion=rep,
                 id_usuario=tec
             )
             BitacoraReparacion.objects.create(
-                fecha_hora=time(11, 45),
+                fecha_hora=timezone.make_aware(datetime.combine(f_inicio, time(11, 45))),
                 estado_alcanzado=3,  # En Diagnóstico
                 comentario="Inspección en laboratorio completada. Presupuesto emitido.",
                 id_reparacion=rep,
                 id_usuario=tec
             )
             BitacoraReparacion.objects.create(
-                fecha_hora=time(14, 15),
+                fecha_hora=timezone.make_aware(datetime.combine(f_inicio, time(14, 15))),
                 estado_alcanzado=5,  # Aceptado por cliente / En Reparación
                 comentario="Cliente confirmó presupuesto. Inicio de intervención en banco de trabajo.",
                 id_reparacion=rep,
                 id_usuario=tec
             )
             BitacoraReparacion.objects.create(
-                fecha_hora=time(17, 30),
+                fecha_hora=timezone.make_aware(datetime.combine(f_entrega, time(17, 30))),
                 estado_alcanzado=7,  # Entregado
                 comentario="Pruebas de estrés superadas y entrega conforme al cliente.",
                 id_reparacion=rep,
@@ -536,14 +537,14 @@ class Command(BaseCommand):
             )
 
             BitacoraReparacion.objects.create(
-                fecha_hora=time(11, 30),
+                fecha_hora=timezone.make_aware(datetime.combine(f_inicio, time(11, 30))),
                 estado_alcanzado=2,
                 comentario="Presupuesto calculado y notificado al cliente.",
                 id_reparacion=rep,
                 id_usuario=tec
             )
             BitacoraReparacion.objects.create(
-                fecha_hora=time(16, 20),
+                fecha_hora=timezone.make_aware(datetime.combine(f_inicio, time(16, 20))),
                 estado_alcanzado=8,  # CANCELADO / RECHAZADO
                 comentario="Cliente rechazó el presupuesto por costo elevado. Equipo devuelto sin reparar.",
                 id_reparacion=rep,
@@ -588,7 +589,7 @@ class Command(BaseCommand):
                 )
 
                 BitacoraReparacion.objects.create(
-                    fecha_hora=time(10, 0),
+                    fecha_hora=timezone.make_aware(datetime.combine(f_inicio, time(10, 0))),
                     estado_alcanzado=5 if etapa_activa == 'EN_REPARACION' else 9 if etapa_activa == 'ESPERANDO_REPUESTOS' else 2,
                     comentario=f"Dispositivo en etapa viva de taller: {etapa_activa}",
                     id_reparacion=rep,

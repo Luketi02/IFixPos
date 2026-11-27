@@ -1,4 +1,5 @@
 from django.db import models
+from django.utils import timezone
 
 
 class CategoriaReparacion(models.Model):
@@ -212,7 +213,8 @@ class BitacoraReparacion(models.Model):
         primary_key=True,
         help_text='Identificador único del evento en la bitácora.'
     )
-    fecha_hora = models.TimeField(
+    fecha_hora = models.DateTimeField(
+        default=timezone.now,
         help_text='Fecha y hora exacta del cambio registrado.'
     )
     estado_alcanzado = models.IntegerField(

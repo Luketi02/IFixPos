@@ -430,35 +430,46 @@ class BitacoraOutputSerializer(serializers.Serializer):
     imagenes = serializers.SerializerMethodField()
     pago = serializers.SerializerMethodField()
 
+    def _normalizar_fecha_hora_local(self, valor):
+        from datetime import datetime as _dt
+        from django.utils import timezone as _tz
+        if isinstance(valor, _dt) and _tz.is_aware(valor):
+            return _tz.localtime(valor)
+        return valor
+
     def get_fecha_hora(self, obj):
         if not obj.fecha_hora:
             return ""
-        if hasattr(obj.fecha_hora, 'strftime'):
-            return obj.fecha_hora.strftime("%d/%m/%Y %H:%M:%S")
-        val_str = str(obj.fecha_hora)
+        val = self._normalizar_fecha_hora_local(obj.fecha_hora)
+        if hasattr(val, 'strftime'):
+            return val.strftime("%d/%m/%Y %H:%M:%S")
+        val_str = str(val)
         return val_str.split('.')[0] if '.' in val_str else val_str
 
     def get_fecha(self, obj):
         if not obj.fecha_hora:
             return ""
-        if hasattr(obj.fecha_hora, 'strftime'):
-            return obj.fecha_hora.strftime("%d/%m/%Y")
-        return str(obj.fecha_hora)[:10]
+        val = self._normalizar_fecha_hora_local(obj.fecha_hora)
+        if hasattr(val, 'strftime'):
+            return val.strftime("%d/%m/%Y")
+        return str(val)[:10]
 
     def get_hora(self, obj):
         if not obj.fecha_hora:
             return ""
-        if hasattr(obj.fecha_hora, 'strftime'):
-            return obj.fecha_hora.strftime("%H:%M:%S")
-        val_str = str(obj.fecha_hora)
+        val = self._normalizar_fecha_hora_local(obj.fecha_hora)
+        if hasattr(val, 'strftime'):
+            return val.strftime("%H:%M:%S")
+        val_str = str(val)
         return val_str.split(' ')[1] if ' ' in val_str else val_str
 
     def get_fecha_hora_display(self, obj):
         if not obj.fecha_hora:
             return ""
-        if hasattr(obj.fecha_hora, 'strftime'):
-            return obj.fecha_hora.strftime("%d/%m/%Y - %H:%M hs")
-        return str(obj.fecha_hora)
+        val = self._normalizar_fecha_hora_local(obj.fecha_hora)
+        if hasattr(val, 'strftime'):
+            return val.strftime("%d/%m/%Y - %H:%M hs")
+        return str(val)
 
     def get_estado_alcanzado_nombre(self, obj):
         return self.get_estado_nombre(obj)

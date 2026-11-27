@@ -926,7 +926,7 @@ class ConsultarDetalleReparacionCU61Tests(TestCase):
         BitacoraReparacion.objects.create(
             id_reparacion=self.reparacion,
             id_usuario=self.tecnico,
-            fecha_hora=time(11, 0),
+            fecha_hora=timezone.now(),
             estado_alcanzado=2,
             comentario='Desarmado e inspección de flex completada'
         )
