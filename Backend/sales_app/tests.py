@@ -3500,5 +3500,186 @@ class PendientesBackendAuditoriaTests(TestCase):
         self.assertNotIn('id_direccion', datos_compra)
 
 
+class MediosPagoFlujosYHistorialClienteTests(TestCase):
+    """
+    Pruebas integrales para:
+    1. Registro de medios de pago con plantillas configurables (`tipo_flujo` e `instrucciones`),
+       por ejemplo 'MODO' usando plantilla TRANSFERENCIA.
+    2. Endpoint `GET /api/sales/compras/mis-compras/` con filtros contables,
+       aislamiento horizontal entre clientes y cero exposición de IDs internos.
+    """
+
+    def setUp(self):
+        self.client = APIClient()
+        self.hoy = timezone.now().date()
+        self.rol_admin, _ = RolUsuario.objects.get_or_create(codigo='ADMIN', defaults={'nombre_rol': 'Administrador'})
+        self.rol_cliente, _ = RolUsuario.objects.get_or_create(codigo='CLIENTE', defaults={'nombre_rol': 'Cliente'})
+
+        self.admin = Usuario.objects.create(
+            email='admin.flujos.test@ifixpos.com',
+            fecha_registro=self.hoy,
+            is_active=True,
+            id_rol=self.rol_admin
+        )
+        self.cliente_a = Usuario.objects.create(
+            email='cliente.a.historial@ifixpos.com',
+            fecha_registro=self.hoy,
+            is_active=True,
+            id_rol=self.rol_cliente
+        )
+        self.cliente_b = Usuario.objects.create(
+            email='cliente.b.historial@ifixpos.com',
+            fecha_registro=self.hoy,
+            is_active=True,
+            id_rol=self.rol_cliente
+        )
+
+    def test_registrar_medio_pago_modo_con_plantilla_transferencia_e_instrucciones(self):
+        """El administrador puede crear 'MODO' asignándole tipo_flujo TRANSFERENCIA e instrucciones."""
+        self.client.force_authenticate(user=self.admin)
+        resp = self.client.post(
+            '/api/sales/medios-pago/registrar/',
+            {
+                'nombre': 'MODO',
+                'recargo': '0.00',
+                'tipo_flujo': 'TRANSFERENCIA',
+                'instrucciones': 'Abrí la app MODO, transferí al alias IFIX.POS y cargá el comprobante.'
+            },
+            format='json'
+        )
+        self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
+        mp_data = resp.data['medio_pago']
+        self.assertEqual(mp_data['nombre'], 'MODO')
+        self.assertEqual(mp_data['tipo_flujo'], 'TRANSFERENCIA')
+        self.assertEqual(mp_data['codigo'], 'TRANSFERENCIA')
+        self.assertIn('alias IFIX.POS', mp_data['instrucciones'])
+
+    def test_historial_compras_cliente_filtros_privacidad_y_cero_ids_internos(self):
+        """El cliente solo ve sus propias compras, puede filtrarlas y jamás recibe IDs internos."""
+        from sales_app.models import Venta, DetalleVenta, MedioPago, Pago
+        from catalog_app.models import CategoriaProducto, Producto
+
+        cat, _ = CategoriaProducto.objects.get_or_create(nombre='Accesorios Hist Test', defaults={'estado': True})
+        prod_a = Producto.objects.create(
+            nombre='Cargador Turbo 65W Test',
+            descripcion='Producto de prueba historial cliente A',
+            precio_venta=Decimal('25000.00'),
+            estado=True,
+            apto_venta=True,
+            apto_reparacion=False,
+            apto_consumible=False,
+            modulo_automatico=False
+        )
+        prod_b = Producto.objects.create(
+            nombre='Funda Privada Cliente B',
+            descripcion='Producto de prueba historial cliente B',
+            precio_venta=Decimal('12000.00'),
+            estado=True,
+            apto_venta=True,
+            apto_reparacion=False,
+            apto_consumible=False,
+            modulo_automatico=False
+        )
+        if hasattr(prod_a, 'categorias'):
+            prod_a.categorias.add(cat)
+            prod_b.categorias.add(cat)
+        medio_mp, _ = MedioPago.objects.get_or_create(
+            nombre_medio_pago='Mercado Pago Test Hist',
+            defaults={'codigo': 'MP', 'tipo_flujo': 'MERCADOPAGO', 'recargo': Decimal('0.00'), 'estado': True}
+        )
+
+        # Venta pagada del Cliente A (RETIRO)
+        v_pagada = Venta.objects.create(
+            codigo_sec='HIST-PAG-01',
+            metodo_entrega='RETIRO',
+            fecha_venta=self.hoy,
+            estado_venta='PAGADA',
+            monto_subtotal=Decimal('25000.00'),
+            costo_envio=Decimal('0.00'),
+            id_usuario=self.cliente_a
+        )
+        DetalleVenta.objects.create(
+            id_venta=v_pagada,
+            id_producto=prod_a,
+            cantidad=1,
+            precio_unitario=Decimal('25000.00'),
+            subtotal=Decimal('25000.00')
+        )
+        Pago.objects.create(
+            id_venta=v_pagada,
+            medio_pago=medio_mp,
+            monto_pagado=Decimal('25000.00'),
+            fecha_pago=self.hoy,
+            detalle='Pago acreditado test'
+        )
+
+        # Venta pendiente del Cliente A (ENVIO)
+        v_pendiente = Venta.objects.create(
+            codigo_sec='HIST-PEN-02',
+            metodo_entrega='ENVIO',
+            fecha_venta=self.hoy - datetime.timedelta(days=5),
+            estado_venta='PENDIENTE',
+            monto_subtotal=Decimal('25000.00'),
+            costo_envio=Decimal('3500.00'),
+            id_usuario=self.cliente_a
+        )
+        DetalleVenta.objects.create(
+            id_venta=v_pendiente,
+            id_producto=prod_a,
+            cantidad=1,
+            precio_unitario=Decimal('25000.00'),
+            subtotal=Decimal('25000.00')
+        )
+
+        # Venta privada del Cliente B (no debe aparecer jamás al Cliente A)
+        v_ajena = Venta.objects.create(
+            codigo_sec='HIST-AJENA-99',
+            metodo_entrega='RETIRO',
+            fecha_venta=self.hoy,
+            estado_venta='PAGADA',
+            monto_subtotal=Decimal('12000.00'),
+            costo_envio=Decimal('0.00'),
+            id_usuario=self.cliente_b
+        )
+        DetalleVenta.objects.create(
+            id_venta=v_ajena,
+            id_producto=prod_b,
+            cantidad=1,
+            precio_unitario=Decimal('12000.00'),
+            subtotal=Decimal('12000.00')
+        )
+
+        self.client.force_authenticate(user=self.cliente_a)
+
+        # 1. Consulta general: 2 compras propias, 0 ajenas y 0 IDs internos
+        res_all = self.client.get('/api/sales/compras/mis-compras/')
+        self.assertEqual(res_all.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_all.data['total_compras'], 2)
+        codigos = [r['codigo_seguridad'] for r in res_all.data['resultados']]
+        self.assertIn('HIST-PAG-01', codigos)
+        self.assertIn('HIST-PEN-02', codigos)
+        self.assertNotIn('HIST-AJENA-99', codigos)
+
+        primera = res_all.data['resultados'][0]
+        for clave_prohibida in ('id_venta', 'id_usuario', 'id_producto', 'id_direccion', 'id_pago'):
+            self.assertNotIn(clave_prohibida, primera)
+            self.assertNotIn(clave_prohibida, primera['items'][0])
+
+        # 2. Filtro por estado_pago=PAGADO y metodo_entrega=RETIRO
+        res_pag = self.client.get('/api/sales/compras/mis-compras/?estado_pago=PAGADO&metodo_entrega=RETIRO')
+        self.assertEqual(res_pag.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_pag.data['total_compras'], 1)
+        self.assertEqual(res_pag.data['resultados'][0]['codigo_seguridad'], 'HIST-PAG-01')
+        self.assertTrue(res_pag.data['resultados'][0]['puede_descargar_factura'])
+
+        # 3. Filtro por búsqueda de código de seguridad
+        res_busq = self.client.get('/api/sales/compras/mis-compras/?busqueda=HIST-PEN-02')
+        self.assertEqual(res_busq.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_busq.data['total_compras'], 1)
+        self.assertEqual(res_busq.data['resultados'][0]['estado_pago'], 'PENDIENTE')
+        self.assertFalse(res_busq.data['resultados'][0]['puede_descargar_factura'])
+
+
+
 
 

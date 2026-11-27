@@ -1456,6 +1456,255 @@ def obtener_factura_pdf_venta(*, id_venta: int, usuario: Any) -> Tuple[str, str]
     return ruta_abs, nombre_descarga
 
 
+def obtener_factura_pdf_por_codigo(*, codigo_sec: str, usuario: Any) -> Tuple[str, str]:
+    """
+    Selector seguro para que un cliente descargue la factura PDF de su compra
+    utilizando únicamente el código de seguridad (sin exponer IDs internos en la UI).
+    """
+    from django.core.exceptions import ValidationError
+
+    codigo_limpio = str(codigo_sec or '').strip().upper()
+    if not codigo_limpio:
+        raise ValidationError("El código de seguridad es obligatorio para descargar el comprobante.")
+
+    id_user_req = getattr(usuario, 'id_usuario', getattr(usuario, 'pk', None))
+    rol = getattr(usuario, 'id_rol', None) or getattr(usuario, 'rol', None)
+    es_admin = (getattr(rol, 'codigo', '') or '').upper() in ['ADMIN', 'GERENTE']
+
+    qs = Venta.objects.select_related('id_usuario').filter(codigo_sec__iexact=codigo_limpio)
+    if not es_admin:
+        qs = qs.filter(id_usuario_id=id_user_req)
+
+    venta = qs.order_by('-id_venta').first()
+    if not venta:
+        raise ValidationError("No se encontró ninguna compra asociada a ese código de seguridad.")
+
+    return obtener_factura_pdf_venta(id_venta=venta.id_venta, usuario=usuario)
+
+
+def _formatear_direccion_envio_venta(venta: Venta) -> Optional[str]:
+    """Construye el texto legible de la dirección de envío de una venta sin exponer IDs."""
+    metodo_entrega = str(venta.metodo_entrega or 'RETIRO').strip().upper()
+    if metodo_entrega != 'ENVIO' or not venta.id_direccion_envio:
+        return None
+    dir_obj = venta.id_direccion_envio
+    partes_dir = []
+    if getattr(dir_obj, 'nro_calle', None):
+        partes_dir.append(str(dir_obj.nro_calle).strip())
+    if getattr(dir_obj, 'piso', None):
+        partes_dir.append(f"Piso {dir_obj.piso}")
+    if getattr(dir_obj, 'nro_dpto', None):
+        partes_dir.append(f"Dpto {dir_obj.nro_dpto}")
+    if getattr(dir_obj, 'nombre_barrio', None):
+        partes_dir.append(f"B° {dir_obj.nombre_barrio}")
+    ciudad_obj = getattr(dir_obj, 'id_ciudad', None)
+    if ciudad_obj:
+        if getattr(ciudad_obj, 'nombre_ciudad', None):
+            partes_dir.append(ciudad_obj.nombre_ciudad)
+        prov_obj = getattr(ciudad_obj, 'id_provincia', None)
+        if prov_obj and getattr(prov_obj, 'nombre_provincia', None):
+            partes_dir.append(prov_obj.nombre_provincia)
+    return ', '.join(p for p in partes_dir if p) or None
+
+
+def filtrar_historial_compras_cliente(*, usuario: Any, filtros: dict) -> dict:
+    """
+    Selector de solo lectura del historial de compras del cliente autenticado.
+    Aplica estrictamente seguridad horizontal (solo compras propias) y cero IDs internos.
+    Soporta los mismos parámetros de filtrado contable que Cobros y Pagos:
+    busqueda, fecha_desde, fecha_hasta, estado_pago, metodo_entrega y medio_pago.
+    """
+    import re
+    from django.db.models import Q
+    from core_app.models import LogSistema
+    from core_app.selectors import (
+        obtener_configuracion_texto,
+        obtener_direccion_local_formateada,
+    )
+
+    id_u = getattr(usuario, 'id_usuario', getattr(usuario, 'pk', usuario))
+
+    busqueda = (filtros.get('busqueda') or '').strip()
+    fecha_desde = filtros.get('fecha_desde')
+    fecha_hasta = filtros.get('fecha_hasta')
+    estado_pago = (filtros.get('estado_pago') or 'TODOS').strip().upper()
+    metodo_entrega_filtro = (filtros.get('metodo_entrega') or 'TODOS').strip().upper()
+    medio_pago_filtro = (filtros.get('medio_pago') or '').strip().lower()
+
+    # Solo ventas de productos del cliente autenticado (excluye ventas vinculadas exclusivamente a reparaciones)
+    qs = (
+        Venta.objects.filter(id_usuario_id=id_u, reparacion__isnull=True)
+        .select_related('id_direccion_envio__id_ciudad__id_provincia__id_pais')
+        .prefetch_related('detalleventa_set__id_producto', 'pago_set__medio_pago')
+        .order_by('-fecha_venta', '-id_venta')
+    )
+
+    if fecha_desde:
+        qs = qs.filter(fecha_venta__gte=fecha_desde)
+    if fecha_hasta:
+        qs = qs.filter(fecha_venta__lte=fecha_hasta)
+    if metodo_entrega_filtro in ('RETIRO', 'ENVIO'):
+        qs = qs.filter(metodo_entrega__iexact=metodo_entrega_filtro)
+    if busqueda:
+        qs = qs.filter(
+            Q(codigo_sec__icontains=busqueda)
+            | Q(detalleventa__id_producto__nombre__icontains=busqueda)
+        ).distinct()
+
+    ventas = list(qs)
+
+    # Resolver logs de canal de pago en una sola consulta batch (evita N+1)
+    ids_ventas_str = [str(v.id_venta) for v in ventas]
+    logs_canal_por_venta = {}
+    if ids_ventas_str:
+        logs_qs = LogSistema.objects.filter(
+            modulo_origen='sales_app',
+            tabla_afectada='venta',
+            id_registro_afectado__in=ids_ventas_str,
+            accion="Realizar Compra Virtual (CU-18)"
+        ).order_by('id_log')
+        for lg in logs_qs:
+            if lg.detalle:
+                match_canal = re.search(r'CanalPago:\s*\[([^\]]+)\]\s*([^\.]+)', lg.detalle)
+                if match_canal:
+                    logs_canal_por_venta[str(lg.id_registro_afectado)] = (
+                        match_canal.group(1).strip(),
+                        match_canal.group(2).strip(),
+                    )
+
+    # Catálogo de medios activos/inactivos en memoria para enriquecer tipo_flujo e instrucciones sin N+1
+    medios_catalogo = {
+        (m.nombre_medio_pago or '').strip().lower(): m
+        for m in MedioPago.objects.all()
+    }
+
+    nombre_local = obtener_configuracion_texto('nombreLocal', 'IFix Servicio Técnico & Store')
+    if nombre_local == 'S/N':
+        nombre_local = 'IFix Servicio Técnico & Store'
+    direccion_local = obtener_direccion_local_formateada('')
+    telefono_local = obtener_configuracion_texto('telefonoLocal', '')
+    if telefono_local == 'S/N':
+        telefono_local = ''
+    datos_local = {
+        'nombre': nombre_local,
+        'direccion': direccion_local or None,
+        'telefono': telefono_local or None,
+    }
+
+    resultados = []
+    medios_disponibles = set()
+    total_pagadas = 0
+    total_pendientes = 0
+    total_anuladas = 0
+    monto_total_pagado = Decimal('0.00')
+
+    for venta in ventas:
+        estado_upper = str(venta.estado_venta or '').strip().upper()
+        pagos = list(venta.pago_set.all())
+        pagada = estado_upper in ('PAGADA', 'PAGADO', 'COMPLETADA') or bool(pagos)
+        anulada = estado_upper in ('CANCELADA', 'CANCELADO', 'ANULADA', 'ANULADO')
+
+        if anulada:
+            estado_norm = 'ANULADO'
+            estado_legible = 'Compra cancelada'
+        elif pagada:
+            estado_norm = 'PAGADO'
+            estado_legible = 'Pago acreditado'
+        else:
+            estado_norm = 'PENDIENTE'
+            estado_legible = 'Pendiente de abono en local'
+
+        if estado_pago in ('PAGADO', 'PENDIENTE', 'ANULADO') and estado_norm != estado_pago:
+            continue
+
+        # Determinar medio de pago, tipo de flujo e instrucciones
+        medio_pago_nombre = None
+        tipo_flujo = None
+        instrucciones_pago = None
+        if pagos:
+            ultimo_pago = sorted(pagos, key=lambda p: p.id_pago, reverse=True)[0]
+            mp_obj = getattr(ultimo_pago, 'medio_pago', None)
+            if mp_obj:
+                medio_pago_nombre = mp_obj.nombre_medio_pago
+                tipo_flujo = mp_obj.tipo_flujo
+                instrucciones_pago = mp_obj.instrucciones
+
+        if not medio_pago_nombre:
+            canal_log = logs_canal_por_venta.get(str(venta.id_venta))
+            if canal_log:
+                medio_pago_nombre = canal_log[1]
+                mp_match = medios_catalogo.get(medio_pago_nombre.lower())
+                if mp_match:
+                    tipo_flujo = mp_match.tipo_flujo
+                    instrucciones_pago = mp_match.instrucciones
+
+        if not medio_pago_nombre:
+            medio_pago_nombre = 'Mercado Pago' if pagada else 'Abono en sucursal'
+
+        medios_disponibles.add(medio_pago_nombre)
+
+        if medio_pago_filtro and medio_pago_filtro != 'todos':
+            if medio_pago_filtro not in medio_pago_nombre.lower():
+                continue
+
+        items = []
+        cantidad_total_items = 0
+        for det in venta.detalleventa_set.all():
+            cant = int(det.cantidad or 1)
+            cantidad_total_items += cant
+            items.append({
+                'nombre': getattr(det.id_producto, 'nombre', 'Producto'),
+                'cantidad': cant,
+                'precio_unitario': str(det.precio_unitario),
+                'subtotal': str(det.subtotal),
+            })
+
+        monto_subtotal = Decimal(str(venta.monto_subtotal or '0.00'))
+        costo_envio = Decimal(str(venta.costo_envio or '0.00'))
+        total_final = monto_subtotal + costo_envio
+
+        if estado_norm == 'PAGADO':
+            total_pagadas += 1
+            monto_total_pagado += total_final
+        elif estado_norm == 'ANULADO':
+            total_anuladas += 1
+        else:
+            total_pendientes += 1
+
+        resultados.append({
+            'codigo_seguridad': venta.codigo_sec,
+            'fecha_venta': str(venta.fecha_venta),
+            'estado_pago': estado_norm,
+            'pagada': pagada and not anulada,
+            'anulada': anulada,
+            'estado_legible': estado_legible,
+            'metodo_entrega': str(venta.metodo_entrega or 'RETIRO').strip().upper(),
+            'medio_pago': medio_pago_nombre,
+            'tipo_flujo': tipo_flujo,
+            'instrucciones_pago': instrucciones_pago,
+            'monto_subtotal': str(monto_subtotal.quantize(Decimal('0.01'))),
+            'costo_envio': str(costo_envio.quantize(Decimal('0.01'))),
+            'total': str(total_final.quantize(Decimal('0.01'))),
+            'cantidad_items': cantidad_total_items,
+            'puede_descargar_factura': bool(pagada and not anulada and venta.codigo_sec),
+            'items': items,
+            'direccion_entrega': _formatear_direccion_envio_venta(venta),
+            'datos_local': datos_local,
+        })
+
+    return {
+        'total_compras': len(resultados),
+        'resumen': {
+            'pagadas': total_pagadas,
+            'pendientes': total_pendientes,
+            'anuladas': total_anuladas,
+            'monto_total_pagado': str(monto_total_pagado.quantize(Decimal('0.01'))),
+        },
+        'medios_disponibles': sorted(medios_disponibles),
+        'resultados': resultados,
+    }
+
+
 
 
 

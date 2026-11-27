@@ -12,8 +12,37 @@ export const TIPOS_MODAL_PAGO = Object.freeze({
   TRANSFERENCIA: 'TRANSFERENCIA',
   TARJETA: 'TARJETA',
   EFECTIVO: 'EFECTIVO',
+  PERSONALIZADO: 'PERSONALIZADO',
   OTRO: 'OTRO'
 });
+
+export const OPCIONES_TIPO_FLUJO_MEDIO_PAGO = Object.freeze([
+  {
+    value: 'TRANSFERENCIA',
+    label: 'Transferencia / Billetera Virtual (CBU / Alias)',
+    descripcion: 'Ideal para Transferencia Bancaria, MODO, Ualá, Personal Pay o Cuenta DNI.'
+  },
+  {
+    value: 'TARJETA',
+    label: 'Tarjeta de Débito / Crédito',
+    descripcion: 'Muestra el formulario de pago con tarjeta / terminal POS y recargo.'
+  },
+  {
+    value: 'EFECTIVO',
+    label: 'Efectivo en Sucursal',
+    descripcion: 'Disponible únicamente con Retiro en local; se abona en caja.'
+  },
+  {
+    value: 'MERCADOPAGO',
+    label: 'Pasarela Online (Mercado Pago)',
+    descripcion: 'Genera enlace/QR de pago online con acreditación automática vía Webhook.'
+  },
+  {
+    value: 'PERSONALIZADO',
+    label: 'Personalizado / A coordinar',
+    descripcion: 'Muestra al cliente las instrucciones personalizadas que configures abajo.'
+  }
+]);
 
 /**
  * Normaliza un texto removiendo tildes y pasándolo a mayúsculas para comparación segura.
@@ -46,15 +75,108 @@ export function normalizarTextoMedioPago(texto = '') {
  */
 export function clasificarMedioPago(medio) {
   const esObjeto = medio !== null && typeof medio === 'object';
+  const flujoRaw = esObjeto ? medio.tipo_flujo || '' : '';
+  const instruccionesRaw = esObjeto ? medio.instrucciones || null : null;
   const codigoRaw = esObjeto ? medio.codigo || '' : String(medio || '');
   const nombreRaw = esObjeto
     ? medio.nombre_medio_pago || medio.nombre || medio.codigo || ''
     : String(medio || '');
   const recargoNum = esObjeto ? Number(medio.recargo || 0) : 0;
+  const recargoSeguro = Number.isFinite(recargoNum) ? recargoNum : 0;
 
+  const flujoNorm = normalizarTextoMedioPago(flujoRaw);
   const codigoNorm = normalizarTextoMedioPago(codigoRaw);
   const nombreNorm = normalizarTextoMedioPago(nombreRaw);
   const combinado = `${codigoNorm} ${nombreNorm}`;
+
+  const construirMeta = (tipo) => {
+    if (tipo === TIPOS_MODAL_PAGO.MERCADOPAGO) {
+      return {
+        tipoModal: TIPOS_MODAL_PAGO.MERCADOPAGO,
+        tipoFlujo: 'MERCADOPAGO',
+        codigoNormalizado: 'MP',
+        nombreMostrar: nombreRaw || 'Mercado Pago',
+        descripcionCorta:
+          instruccionesRaw || 'Acreditación instantánea vía código QR o redirección web segura',
+        instrucciones: instruccionesRaw,
+        etiquetaBadge: 'Online / QR',
+        permiteEnvioDomicilio: true,
+        esPasarelaOnline: true,
+        recargoPorcentaje: recargoSeguro
+      };
+    }
+    if (tipo === TIPOS_MODAL_PAGO.TRANSFERENCIA) {
+      return {
+        tipoModal: TIPOS_MODAL_PAGO.TRANSFERENCIA,
+        tipoFlujo: 'TRANSFERENCIA',
+        codigoNormalizado: 'TRANSFERENCIA',
+        nombreMostrar: nombreRaw || 'Transferencia Bancaria',
+        descripcionCorta:
+          instruccionesRaw || 'Transferencia inmediata por CBU / CVU, Alias o billetera virtual',
+        instrucciones: instruccionesRaw,
+        etiquetaBadge: 'CBU / Alias',
+        permiteEnvioDomicilio: true,
+        esPasarelaOnline: true,
+        recargoPorcentaje: recargoSeguro
+      };
+    }
+    if (tipo === TIPOS_MODAL_PAGO.TARJETA) {
+      return {
+        tipoModal: TIPOS_MODAL_PAGO.TARJETA,
+        tipoFlujo: 'TARJETA',
+        codigoNormalizado: 'TARJETA',
+        nombreMostrar: nombreRaw || 'Tarjeta de Débito / Crédito',
+        descripcionCorta:
+          instruccionesRaw || 'Pago con tarjeta de débito/crédito o terminal POS habilitada',
+        instrucciones: instruccionesRaw,
+        etiquetaBadge: 'Débito / Crédito',
+        permiteEnvioDomicilio: true,
+        esPasarelaOnline: false,
+        recargoPorcentaje: recargoSeguro
+      };
+    }
+    if (tipo === TIPOS_MODAL_PAGO.EFECTIVO) {
+      return {
+        tipoModal: TIPOS_MODAL_PAGO.EFECTIVO,
+        tipoFlujo: 'EFECTIVO',
+        codigoNormalizado: 'EFECTIVO',
+        nombreMostrar: nombreRaw || 'Efectivo en Sucursal',
+        descripcionCorta:
+          instruccionesRaw || 'Aboná presencialmente en la caja del taller o tienda',
+        instrucciones: instruccionesRaw,
+        etiquetaBadge: 'En Sucursal',
+        permiteEnvioDomicilio: false,
+        esPasarelaOnline: false,
+        recargoPorcentaje: recargoSeguro
+      };
+    }
+    return {
+      tipoModal: TIPOS_MODAL_PAGO.PERSONALIZADO,
+      tipoFlujo: 'PERSONALIZADO',
+      codigoNormalizado: codigoNorm || 'OTRO',
+      nombreMostrar: nombreRaw || 'Medio de Pago',
+      descripcionCorta:
+        instruccionesRaw || 'Medio de pago habilitado por la sucursal (a coordinar)',
+      instrucciones: instruccionesRaw,
+      etiquetaBadge: 'A Coordinar',
+      permiteEnvioDomicilio: true,
+      esPasarelaOnline: false,
+      recargoPorcentaje: recargoSeguro
+    };
+  };
+
+  // 0. Prioridad absoluta: plantilla explícita `tipo_flujo` configurada por el Administrador en BD
+  if (
+    flujoNorm === 'MERCADOPAGO' ||
+    flujoNorm === 'TRANSFERENCIA' ||
+    flujoNorm === 'TARJETA' ||
+    flujoNorm === 'EFECTIVO'
+  ) {
+    return construirMeta(TIPOS_MODAL_PAGO[flujoNorm]);
+  }
+  if (flujoNorm === 'PERSONALIZADO' && (instruccionesRaw || codigoNorm === 'OTRO')) {
+    return construirMeta(TIPOS_MODAL_PAGO.PERSONALIZADO);
+  }
 
   // 1. Mercado Pago / Billetera Virtual / QR
   if (
@@ -64,16 +186,7 @@ export function clasificarMedioPago(medio) {
     combinado.includes('MERCADOPAGO') ||
     combinado.includes('QR')
   ) {
-    return {
-      tipoModal: TIPOS_MODAL_PAGO.MERCADOPAGO,
-      codigoNormalizado: 'MP',
-      nombreMostrar: nombreRaw || 'Mercado Pago',
-      descripcionCorta: 'Acreditación instantánea vía código QR o redirección web segura',
-      etiquetaBadge: 'Online / QR',
-      permiteEnvioDomicilio: true,
-      esPasarelaOnline: true,
-      recargoPorcentaje: Number.isFinite(recargoNum) ? recargoNum : 0
-    };
+    return construirMeta(TIPOS_MODAL_PAGO.MERCADOPAGO);
   }
 
   // 2. Transferencia Bancaria / CBU / Alias
@@ -84,16 +197,7 @@ export function clasificarMedioPago(medio) {
     combinado.includes('CBU') ||
     combinado.includes('ALIAS')
   ) {
-    return {
-      tipoModal: TIPOS_MODAL_PAGO.TRANSFERENCIA,
-      codigoNormalizado: 'TRANSFERENCIA',
-      nombreMostrar: nombreRaw || 'Transferencia Bancaria',
-      descripcionCorta: 'Transferencia inmediata por CBU / CVU o Alias bancario',
-      etiquetaBadge: 'CBU / Alias',
-      permiteEnvioDomicilio: true,
-      esPasarelaOnline: true,
-      recargoPorcentaje: Number.isFinite(recargoNum) ? recargoNum : 0
-    };
+    return construirMeta(TIPOS_MODAL_PAGO.TRANSFERENCIA);
   }
 
   // 3. Tarjeta de Crédito / Débito
@@ -103,16 +207,7 @@ export function clasificarMedioPago(medio) {
     combinado.includes('DEBITO') ||
     combinado.includes('CREDITO')
   ) {
-    return {
-      tipoModal: TIPOS_MODAL_PAGO.TARJETA,
-      codigoNormalizado: 'TARJETA',
-      nombreMostrar: nombreRaw || 'Tarjeta de Débito / Crédito',
-      descripcionCorta: 'Pago con tarjeta física o acreditación asistida',
-      etiquetaBadge: 'Débito / Crédito',
-      permiteEnvioDomicilio: true,
-      esPasarelaOnline: false,
-      recargoPorcentaje: Number.isFinite(recargoNum) ? recargoNum : 0
-    };
+    return construirMeta(TIPOS_MODAL_PAGO.TARJETA);
   }
 
   // 4. Efectivo / Mostrador / Presencial
@@ -123,29 +218,11 @@ export function clasificarMedioPago(medio) {
     combinado.includes('MOSTRADOR') ||
     combinado.includes('CONTADO')
   ) {
-    return {
-      tipoModal: TIPOS_MODAL_PAGO.EFECTIVO,
-      codigoNormalizado: 'EFECTIVO',
-      nombreMostrar: nombreRaw || 'Efectivo en Sucursal',
-      descripcionCorta: 'Aboná presencialmente en la caja del taller o tienda',
-      etiquetaBadge: 'En Sucursal',
-      permiteEnvioDomicilio: false,
-      esPasarelaOnline: false,
-      recargoPorcentaje: Number.isFinite(recargoNum) ? recargoNum : 0
-    };
+    return construirMeta(TIPOS_MODAL_PAGO.EFECTIVO);
   }
 
-  // 5. Otro medio de pago configurado en base de datos
-  return {
-    tipoModal: TIPOS_MODAL_PAGO.OTRO,
-    codigoNormalizado: codigoNorm || 'OTRO',
-    nombreMostrar: nombreRaw || 'Medio de Pago',
-    descripcionCorta: 'Medio de pago habilitado por la sucursal',
-    etiquetaBadge: 'Habilitado',
-    permiteEnvioDomicilio: true,
-    esPasarelaOnline: false,
-    recargoPorcentaje: Number.isFinite(recargoNum) ? recargoNum : 0
-  };
+  // 5. Medio personalizado configurado en base de datos
+  return construirMeta(TIPOS_MODAL_PAGO.PERSONALIZADO);
 }
 
 /**

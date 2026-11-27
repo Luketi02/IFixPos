@@ -262,16 +262,26 @@ def procesar_compra_virtual(
     detalle_canal_log = ''
     es_mercado_pago = True
     if medio_pago_obj is not None:
+        flujo_medio = (getattr(medio_pago_obj, 'tipo_flujo', '') or '').strip().upper()
         cod_medio = (getattr(medio_pago_obj, 'codigo', '') or '').strip().upper()
         nom_medio = (getattr(medio_pago_obj, 'nombre_medio_pago', '') or '').strip()
         nom_medio_upper = nom_medio.upper()
-        es_mercado_pago = (
-            cod_medio in ('MP', 'MERCADO_PAGO')
-            or 'MERCADO PAGO' in nom_medio_upper
-            or 'MERCADOPAGO' in nom_medio_upper
-            or 'QR' in nom_medio_upper
-        )
-        etiqueta_canal = 'MP' if es_mercado_pago else (cod_medio or nom_medio_upper or 'PRESENCIAL')
+        if flujo_medio in (
+            MedioPago.FLUJO_MERCADOPAGO,
+            MedioPago.FLUJO_TRANSFERENCIA,
+            MedioPago.FLUJO_TARJETA,
+            MedioPago.FLUJO_EFECTIVO,
+            MedioPago.FLUJO_PERSONALIZADO,
+        ):
+            es_mercado_pago = (flujo_medio == MedioPago.FLUJO_MERCADOPAGO)
+        else:
+            es_mercado_pago = (
+                cod_medio in ('MP', 'MERCADO_PAGO')
+                or 'MERCADO PAGO' in nom_medio_upper
+                or 'MERCADOPAGO' in nom_medio_upper
+                or 'QR' in nom_medio_upper
+            )
+        etiqueta_canal = 'MP' if es_mercado_pago else (flujo_medio or cod_medio or nom_medio_upper or 'PRESENCIAL')
         detalle_canal_log = f" CanalPago: [{etiqueta_canal}] {nom_medio or etiqueta_canal}."
 
     # Auditoría en LogSistema
@@ -1184,6 +1194,36 @@ def registrar_auditoria_filtro_cobros(
     )
 
 
+def _deducir_tipo_flujo_medio_pago(nombre: str, codigo: Optional[str] = None) -> str:
+    """Deduce la plantilla de flujo más adecuada según código o nombre del medio de pago."""
+    cod = (codigo or '').strip().upper()
+    nom = (nombre or '').strip().upper()
+    if cod in ('MP', 'MERCADO_PAGO') or 'MERCADO PAGO' in nom or 'MERCADOPAGO' in nom or 'QR' in nom:
+        return MedioPago.FLUJO_MERCADOPAGO
+    if cod == 'EFECTIVO' or 'EFECTIVO' in nom or 'CONTADO' in nom or 'CASH' in nom:
+        return MedioPago.FLUJO_EFECTIVO
+    if cod == 'TRANSFERENCIA' or 'TRANSFER' in nom or 'CBU' in nom or 'CVU' in nom or 'ALIAS' in nom:
+        return MedioPago.FLUJO_TRANSFERENCIA
+    if cod == 'TARJETA' or 'TARJETA' in nom or 'DEBITO' in nom or 'DÉBITO' in nom or 'CREDITO' in nom or 'CRÉDITO' in nom or 'VISA' in nom or 'MASTER' in nom:
+        return MedioPago.FLUJO_TARJETA
+    return MedioPago.FLUJO_PERSONALIZADO
+
+
+def _mapear_codigo_desde_tipo_flujo(tipo_flujo: str, nombre: str) -> str:
+    """Alinea el código técnico del medio de pago con el tipo de flujo configurado."""
+    mapa = {
+        MedioPago.FLUJO_MERCADOPAGO: 'MP',
+        MedioPago.FLUJO_EFECTIVO: 'EFECTIVO',
+        MedioPago.FLUJO_TRANSFERENCIA: 'TRANSFERENCIA',
+        MedioPago.FLUJO_TARJETA: 'TARJETA',
+        MedioPago.FLUJO_PERSONALIZADO: 'OTRO',
+    }
+    if tipo_flujo in mapa:
+        return mapa[tipo_flujo]
+    from core_app.constantes import deducir_codigo_medio_pago
+    return deducir_codigo_medio_pago(nombre)
+
+
 @transaction.atomic
 def registrar_o_reactivar_medio_pago(
     *,
@@ -1193,12 +1233,14 @@ def registrar_o_reactivar_medio_pago(
     """
     CU-82: Registrar medio de pago.
     Permite al administrador registrar un nuevo canal de cobro en el sistema o reactivar
-    uno previamente deshabilitado.
+    uno previamente deshabilitado, definiendo su plantilla de flujo e instrucciones.
     """
     from sales_app.selectors import obtener_medio_pago_por_nombre
 
     nombre = datos_validados['nombre']
     recargo = datos_validados.get('recargo', Decimal('0.00'))
+    tipo_flujo_param = datos_validados.get('tipo_flujo')
+    instrucciones_param = datos_validados.get('instrucciones')
     confirmar_reactivacion = datos_validados.get('confirmar_reactivacion', False)
 
     medio_existente = obtener_medio_pago_por_nombre(nombre)
@@ -1213,21 +1255,31 @@ def registrar_o_reactivar_medio_pago(
             })
 
         # Reactivación y actualización de parámetros
-        from core_app.constantes import deducir_codigo_medio_pago
+        flujo_resuelto = tipo_flujo_param or medio_existente.tipo_flujo or _deducir_tipo_flujo_medio_pago(
+            medio_existente.nombre_medio_pago,
+            medio_existente.codigo
+        )
         medio_existente.estado = True
         medio_existente.recargo = recargo
-        if not medio_existente.codigo:
-            medio_existente.codigo = deducir_codigo_medio_pago(medio_existente.nombre_medio_pago)
-            medio_existente.save(update_fields=['estado', 'recargo', 'codigo'])
-        else:
-            medio_existente.save(update_fields=['estado', 'recargo'])
+        medio_existente.tipo_flujo = flujo_resuelto
+        campos_actualizados = ['estado', 'recargo', 'tipo_flujo']
+
+        if 'instrucciones' in datos_validados and instrucciones_param is not None:
+            medio_existente.instrucciones = instrucciones_param
+            campos_actualizados.append('instrucciones')
+
+        if tipo_flujo_param or not medio_existente.codigo:
+            medio_existente.codigo = _mapear_codigo_desde_tipo_flujo(flujo_resuelto, medio_existente.nombre_medio_pago)
+            campos_actualizados.append('codigo')
+
+        medio_existente.save(update_fields=campos_actualizados)
 
         LogSistema.objects.create(
             fecha_hora=timezone.now(),
             accion="Reactivar Medio de Pago (CU-82)",
             detalle=(
                 f"El administrador {usuario_admin.id_usuario} ({usuario_admin.email}) reactivó el medio de pago: "
-                f"'{medio_existente.nombre_medio_pago}' con recargo de {medio_existente.recargo}%."
+                f"'{medio_existente.nombre_medio_pago}' (flujo: {medio_existente.tipo_flujo}) con recargo de {medio_existente.recargo}%."
             )[:1000],
             tipo="ADMINISTRACION",
             modulo_origen="sales_app",
@@ -1238,9 +1290,12 @@ def registrar_o_reactivar_medio_pago(
         return medio_existente
 
     # Creación de nuevo registro
-    from core_app.constantes import deducir_codigo_medio_pago
+    flujo_resuelto = tipo_flujo_param or _deducir_tipo_flujo_medio_pago(nombre)
+    codigo_resuelto = _mapear_codigo_desde_tipo_flujo(flujo_resuelto, nombre)
     nuevo_medio = MedioPago.objects.create(
-        codigo=deducir_codigo_medio_pago(nombre),
+        codigo=codigo_resuelto,
+        tipo_flujo=flujo_resuelto,
+        instrucciones=instrucciones_param,
         nombre_medio_pago=nombre,
         recargo=recargo,
         estado=True
@@ -1251,7 +1306,7 @@ def registrar_o_reactivar_medio_pago(
         accion="Registrar Medio de Pago (CU-82)",
         detalle=(
             f"El administrador {usuario_admin.id_usuario} ({usuario_admin.email}) registró el nuevo medio de pago: "
-            f"'{nuevo_medio.nombre_medio_pago}' con recargo de {nuevo_medio.recargo}%."
+            f"'{nuevo_medio.nombre_medio_pago}' (flujo: {nuevo_medio.tipo_flujo}) con recargo de {nuevo_medio.recargo}%."
         )[:1000],
         tipo="ADMINISTRACION",
         modulo_origen="sales_app",

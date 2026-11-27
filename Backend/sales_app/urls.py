@@ -27,7 +27,9 @@ from sales_app.apis import (
     CancelarVentaVirtualApi,
     ConsultarCostoEnvioApi,
     ConsultarCompraPendienteActivaApi,
-    DescargarFacturaVentaApi
+    DescargarFacturaVentaApi,
+    HistorialComprasClienteApi,
+    DescargarFacturaPorCodigoApi
 )
 
 urlpatterns = [
@@ -95,6 +97,8 @@ urlpatterns = [
     path('compras/costo-envio/', ConsultarCostoEnvioApi.as_view(), name='api_costo_envio'),
     path('compras/virtual/pendiente-activa/', ConsultarCompraPendienteActivaApi.as_view(), name='api_compra_pendiente_activa'),
     path('compras/virtual/<int:id_venta>/factura/', DescargarFacturaVentaApi.as_view(), name='api_descargar_factura_venta'),
+    path('compras/mis-compras/', HistorialComprasClienteApi.as_view(), name='api_historial_compras_cliente'),
+    path('compras/comprobante/<str:codigo_sec>/', DescargarFacturaPorCodigoApi.as_view(), name='api_descargar_factura_codigo'),
 ]
 
 

@@ -605,6 +605,14 @@ class RegistrarMedioPagoInputSerializer(serializers.Serializer):
     """
     CU-82: Aduana Comercial para registrar o reactivar un canal de cobro en el sistema.
     """
+    TIPOS_FLUJO_VALIDOS = (
+        'MERCADOPAGO',
+        'TRANSFERENCIA',
+        'TARJETA',
+        'EFECTIVO',
+        'PERSONALIZADO',
+    )
+
     nombre = serializers.CharField(
         max_length=100, 
         required=True,
@@ -622,6 +630,20 @@ class RegistrarMedioPagoInputSerializer(serializers.Serializer):
             'invalid': 'El recargo debe ser un valor decimal válido.'
         }
     )
+    tipo_flujo = serializers.CharField(
+        max_length=30,
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        default=None
+    )
+    instrucciones = serializers.CharField(
+        max_length=500,
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        default=None
+    )
     confirmar_reactivacion = serializers.BooleanField(
         required=False, 
         default=False
@@ -638,15 +660,107 @@ class RegistrarMedioPagoInputSerializer(serializers.Serializer):
             raise serializers.ValidationError("El recargo no puede ser un valor negativo.")
         return value
 
+    def validate_tipo_flujo(self, value):
+        if value is None or str(value).strip() == '':
+            return None
+        normalizado = str(value).strip().upper()
+        if normalizado not in self.TIPOS_FLUJO_VALIDOS:
+            raise serializers.ValidationError(
+                f"Tipo de flujo inválido. Opciones válidas: {', '.join(self.TIPOS_FLUJO_VALIDOS)}."
+            )
+        return normalizado
+
+    def validate_instrucciones(self, value):
+        if value is None:
+            return None
+        limpio = str(value).strip()
+        return limpio or None
+
 
 class MedioPagoOutputSerializer(serializers.Serializer):
     """Formato de salida estructurado para medios de pago."""
     id_mediopago = serializers.IntegerField(read_only=True)
     codigo = serializers.CharField(read_only=True, allow_null=True)
+    tipo_flujo = serializers.CharField(read_only=True, allow_null=True)
+    instrucciones = serializers.CharField(read_only=True, allow_null=True)
     nombre = serializers.CharField(source='nombre_medio_pago', read_only=True)
     nombre_medio_pago = serializers.CharField(read_only=True)
     recargo = serializers.DecimalField(max_digits=10, decimal_places=2, read_only=True)
     estado = serializers.BooleanField(read_only=True)
+
+
+# ==============================================================================
+# HISTORIAL DE COMPRAS DEL CLIENTE (PORTAL TIENDA)
+# ==============================================================================
+
+class FiltrarHistorialComprasClienteInputSerializer(serializers.Serializer):
+    """
+    Aduana de entrada para filtrar el historial de compras del cliente autenticado.
+    Espeja los parámetros de búsqueda y filtrado contable de Cobros y Pagos.
+    """
+    busqueda = serializers.CharField(max_length=120, required=False, allow_blank=True, default='')
+    fecha_desde = serializers.DateField(required=False, allow_null=True, default=None)
+    fecha_hasta = serializers.DateField(required=False, allow_null=True, default=None)
+    estado_pago = serializers.ChoiceField(
+        choices=['TODOS', 'PAGADO', 'PENDIENTE', 'ANULADO', ''],
+        required=False,
+        default='TODOS'
+    )
+    metodo_entrega = serializers.ChoiceField(
+        choices=['TODOS', 'RETIRO', 'ENVIO', ''],
+        required=False,
+        default='TODOS'
+    )
+    medio_pago = serializers.CharField(max_length=100, required=False, allow_blank=True, default='')
+
+    def validate(self, attrs):
+        f_desde = attrs.get('fecha_desde')
+        f_hasta = attrs.get('fecha_hasta')
+        if f_desde and f_hasta and f_desde > f_hasta:
+            raise serializers.ValidationError({
+                'fecha_desde': 'La fecha desde no puede ser posterior a la fecha hasta.'
+            })
+        return attrs
+
+
+class ItemCompraClienteOutputSerializer(serializers.Serializer):
+    """Ítem de producto dentro de una compra del cliente (sin exponer IDs internos)."""
+    nombre = serializers.CharField()
+    cantidad = serializers.IntegerField()
+    precio_unitario = serializers.CharField()
+    subtotal = serializers.CharField()
+
+
+class DatosLocalCompraOutputSerializer(serializers.Serializer):
+    """Datos públicos del local para orientación de retiro o contacto."""
+    nombre = serializers.CharField()
+    direccion = serializers.CharField(allow_null=True, required=False)
+    telefono = serializers.CharField(allow_null=True, required=False)
+
+
+class HistorialCompraClienteOutputSerializer(serializers.Serializer):
+    """
+    Formato de salida de cada compra del cliente.
+    Regla estricta de privacidad/UX: no expone ningún ID interno de base de datos.
+    """
+    codigo_seguridad = serializers.CharField(allow_null=True)
+    fecha_venta = serializers.CharField()
+    estado_pago = serializers.CharField()
+    pagada = serializers.BooleanField()
+    anulada = serializers.BooleanField()
+    estado_legible = serializers.CharField()
+    metodo_entrega = serializers.CharField()
+    medio_pago = serializers.CharField()
+    tipo_flujo = serializers.CharField(allow_null=True, required=False)
+    instrucciones_pago = serializers.CharField(allow_null=True, required=False)
+    monto_subtotal = serializers.CharField()
+    costo_envio = serializers.CharField()
+    total = serializers.CharField()
+    cantidad_items = serializers.IntegerField()
+    puede_descargar_factura = serializers.BooleanField()
+    items = ItemCompraClienteOutputSerializer(many=True)
+    direccion_entrega = serializers.CharField(allow_null=True, required=False)
+    datos_local = DatosLocalCompraOutputSerializer()
 
 
 # ==============================================================================

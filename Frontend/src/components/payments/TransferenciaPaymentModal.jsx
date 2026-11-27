@@ -13,7 +13,10 @@ import { obtenerCatalogoCacheado } from '../../utils/cacheCatalogos';
 export default function TransferenciaPaymentModal({
   isOpen,
   onClose,
+  nombreMedioPago = 'Transferencia Bancaria',
+  instrucciones = null,
   montoTotal = 0,
+  recargoPorcentaje = 0,
   concepto = 'Operación en IFix',
   codigoSeguridad = null,
   datosBancarios: datosBancariosProp = null,
@@ -129,10 +132,10 @@ export default function TransferenciaPaymentModal({
               </div>
               <div>
                 <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
-                  Transferencia Inmediata • CBU / Alias
+                  Transferencia / Billetera • CBU / Alias
                 </span>
                 <h3 className="text-lg font-extrabold text-white mt-0.5">
-                  Pago por Transferencia Bancaria
+                  {nombreMedioPago || 'Transferencia Bancaria'}
                 </h3>
               </div>
             </div>
@@ -159,7 +162,7 @@ export default function TransferenciaPaymentModal({
               <p className="text-sm font-bold text-white mt-0.5">{concepto}</p>
               {codigoSeguridad && (
                 <p className="text-xs text-cyan-400 font-mono mt-1">
-                  Token de seguridad: <span className="font-bold">{codigoSeguridad}</span>
+                  Código de seguridad: <span className="font-bold">{codigoSeguridad}</span>
                 </p>
               )}
             </div>
@@ -170,8 +173,20 @@ export default function TransferenciaPaymentModal({
               <p className="text-xl font-black text-cyan-400">
                 {formatearMoneda(montoTotal)}
               </p>
+              {Number(recargoPorcentaje) > 0 && (
+                <p className="text-[10px] text-amber-400 font-semibold">
+                  Incluye {recargoPorcentaje}% de recargo
+                </p>
+              )}
             </div>
           </div>
+
+          {instrucciones && (
+            <div className="mt-4 p-3.5 rounded-xl bg-cyan-500/10 border border-cyan-500/30 text-xs text-cyan-100 leading-relaxed">
+              <p className="font-bold text-cyan-300 mb-1">Instrucciones de {nombreMedioPago}</p>
+              <p className="whitespace-pre-line">{instrucciones}</p>
+            </div>
+          )}
 
           {/* Datos bancarios copiables */}
           <form onSubmit={manejarConfirmacion} className="mt-4 space-y-4">

@@ -129,7 +129,8 @@ export const CLIENT_MENU_ITEMS = [
   {
     label: 'Catálogo & Tienda',
     children: [
-      { value: 'client-store', label: 'Explorar Tienda', icon: ShoppingBag01Icon, route: '/tienda' }
+      { value: 'client-store', label: 'Explorar Tienda', icon: ShoppingBag01Icon, route: '/tienda' },
+      { value: 'client-purchases', label: 'Historial de Compras', icon: Clock01Icon, route: '/cliente/compras' }
     ]
   },
   {

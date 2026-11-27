@@ -108,6 +108,20 @@ class MedioPago(models.Model):
     """
     Medios de pago disponibles.
     """
+    FLUJO_MERCADOPAGO = 'MERCADOPAGO'
+    FLUJO_TRANSFERENCIA = 'TRANSFERENCIA'
+    FLUJO_TARJETA = 'TARJETA'
+    FLUJO_EFECTIVO = 'EFECTIVO'
+    FLUJO_PERSONALIZADO = 'PERSONALIZADO'
+
+    TIPOS_FLUJO_CHOICES = [
+        (FLUJO_MERCADOPAGO, 'Pasarela Online (Mercado Pago)'),
+        (FLUJO_TRANSFERENCIA, 'Transferencia Bancaria / Billetera Virtual'),
+        (FLUJO_TARJETA, 'Tarjeta de Débito / Crédito'),
+        (FLUJO_EFECTIVO, 'Efectivo en Sucursal'),
+        (FLUJO_PERSONALIZADO, 'Personalizado / A coordinar'),
+    ]
+
     id_mediopago = models.AutoField(
         primary_key=True,
         help_text='Identificador único del medio de pago.'
@@ -118,6 +132,20 @@ class MedioPago(models.Model):
         blank=True,
         db_index=True,
         help_text='Código técnico inmutable del medio de pago (MP, EFECTIVO, TRANSFERENCIA, TARJETA, OTRO).'
+    )
+    tipo_flujo = models.CharField(
+        max_length=30,
+        choices=TIPOS_FLUJO_CHOICES,
+        default=FLUJO_PERSONALIZADO,
+        blank=True,
+        db_index=True,
+        help_text='Plantilla de flujo de pago que indica al sistema cómo guiar y procesar cobros con este canal.'
+    )
+    instrucciones = models.CharField(
+        max_length=500,
+        null=True,
+        blank=True,
+        help_text='Instrucciones opcionales visibles para el cliente durante el pago (ej. alias, pasos en app, QR en mostrador).'
     )
     estado = models.BooleanField(
         help_text='Estado del medio de pago (activo/inactivo).'

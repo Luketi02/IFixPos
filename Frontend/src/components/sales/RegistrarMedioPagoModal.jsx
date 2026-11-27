@@ -1,10 +1,12 @@
 import { useState, useEffect } from 'react';
 import PropTypes from 'prop-types';
 import { motion, AnimatePresence } from 'framer-motion';
+import { OPCIONES_TIPO_FLUJO_MEDIO_PAGO } from '../../utils/mediosPago';
 
 /**
- * Modal Cyber-Tech para Registrar Medio de Pago (CU-82).
- * Solicita el nombre del canal y el porcentaje de recargo opcional.
+ * Modal Cyber-Tech para Registrar Medio de Pago.
+ * Solicita el nombre del canal, su plantilla de comportamiento (tipo_flujo),
+ * instrucciones opcionales para el cliente y el porcentaje de recargo.
  * Maneja el flujo de reactivación si el medio de pago ya existía y estaba inactivo.
  */
 export default function RegistrarMedioPagoModal({
@@ -18,15 +20,21 @@ export default function RegistrarMedioPagoModal({
 }) {
   const [nombre, setNombre] = useState('');
   const [recargo, setRecargo] = useState('0.00');
+  const [tipoFlujo, setTipoFlujo] = useState('TRANSFERENCIA');
+  const [instrucciones, setInstrucciones] = useState('');
 
   useEffect(() => {
     if (isOpen) {
       setNombre('');
       setRecargo('0.00');
+      setTipoFlujo('TRANSFERENCIA');
+      setInstrucciones('');
     }
   }, [isOpen]);
 
   if (!isOpen) return null;
+
+  const opcionFlujoActual = OPCIONES_TIPO_FLUJO_MEDIO_PAGO.find((o) => o.value === tipoFlujo);
 
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -34,7 +42,9 @@ export default function RegistrarMedioPagoModal({
 
     onSubmit({
       nombre: nombre.trim(),
-      recargo: recargo === '' ? '0.00' : recargo
+      recargo: recargo === '' ? '0.00' : recargo,
+      tipo_flujo: tipoFlujo,
+      instrucciones: instrucciones.trim() || null
     });
   };
 
@@ -175,6 +185,50 @@ export default function RegistrarMedioPagoModal({
                   <p className="text-[11px] text-slate-400 font-mono mt-1">
                     Porcentaje adicional aplicado automáticamente al total de la transacción.
                   </p>
+                </div>
+
+                {/* Plantilla de Flujo de Pago */}
+                <div>
+                  <label className="block text-xs font-mono font-bold uppercase tracking-wider text-slate-300 mb-1.5">
+                    Comportamiento en Checkout <span className="text-cyan-400">*</span>
+                  </label>
+                  <select
+                    disabled={loading}
+                    value={tipoFlujo}
+                    onChange={(e) => setTipoFlujo(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-200 text-xs focus:outline-none focus:border-cyan-400 focus:ring-1 focus:ring-cyan-400 transition-colors cursor-pointer"
+                  >
+                    {OPCIONES_TIPO_FLUJO_MEDIO_PAGO.map((op) => (
+                      <option key={op.value} value={op.value} className="bg-slate-900 text-slate-200">
+                        {op.label}
+                      </option>
+                    ))}
+                  </select>
+                  {opcionFlujoActual && (
+                    <p className="text-[11px] text-cyan-300/80 font-mono mt-1">
+                      {opcionFlujoActual.descripcion}
+                    </p>
+                  )}
+                </div>
+
+                {/* Instrucciones opcionales para el cliente */}
+                <div>
+                  <label className="block text-xs font-mono font-bold uppercase tracking-wider text-slate-300 mb-1.5">
+                    Instrucciones para el Cliente <span className="text-slate-400 font-normal">(Opcional)</span>
+                  </label>
+                  <textarea
+                    rows={3}
+                    maxLength={500}
+                    disabled={loading}
+                    value={instrucciones}
+                    onChange={(e) => setInstrucciones(e.target.value)}
+                    placeholder="Ej: Abrí MODO, transferí al alias IFIX.POS e ingresá el número de operación..."
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-200 text-xs placeholder:text-slate-500 focus:outline-none focus:border-cyan-400 focus:ring-1 focus:ring-cyan-400 transition-colors resize-none"
+                  />
+                  <div className="flex items-center justify-between text-[10px] text-slate-400 font-mono mt-1">
+                    <span>Visible para el cliente al confirmar con este medio.</span>
+                    <span>{instrucciones.length}/500</span>
+                  </div>
                 </div>
 
                 {/* Botones de Acción */}

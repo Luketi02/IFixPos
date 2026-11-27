@@ -3,6 +3,7 @@ import MercadoPagoPaymentModal from './MercadoPagoPaymentModal';
 import TransferenciaPaymentModal from './TransferenciaPaymentModal';
 import TarjetaPaymentModal from './TarjetaPaymentModal';
 import EfectivoPaymentModal from './EfectivoPaymentModal';
+import OtroMedioPagoModal from './OtroMedioPagoModal';
 
 /**
  * Orquestador central de Modales de Pago (`PaymentMethodModalDispatcher`).
@@ -12,8 +13,9 @@ import EfectivoPaymentModal from './EfectivoPaymentModal';
  * 2. Pago de Diagnóstico Inicial (`IniciarReparacionModal`)
  * 3. Confirmación de Presupuesto de Reparación (`ReparacionDetalle`)
  *
- * abra automáticamente el modal específico correspondiente al medio de pago
- * seleccionado desde la base de datos (`MERCADOPAGO`, `TRANSFERENCIA`, `TARJETA`, `EFECTIVO`).
+ * abra automáticamente el modal específico correspondiente a la plantilla de flujo
+ * del medio de pago seleccionado desde la base de datos (`MERCADOPAGO`, `TRANSFERENCIA`,
+ * `TARJETA`, `EFECTIVO`, `PERSONALIZADO`).
  */
 export default function PaymentMethodModalDispatcher({
   isOpen,
@@ -46,6 +48,7 @@ export default function PaymentMethodModalDispatcher({
     clasificacion.nombreMostrar;
   const recargoPorcentaje =
     medioPago?.recargoPorcentaje ?? clasificacion.recargoPorcentaje ?? 0;
+  const instruccionesMedio = medioPago?.instrucciones || clasificacion.instrucciones || null;
 
   if (tipoModal === TIPOS_MODAL_PAGO.MERCADOPAGO) {
     return (
@@ -93,7 +96,10 @@ export default function PaymentMethodModalDispatcher({
       <TransferenciaPaymentModal
         isOpen={isOpen}
         onClose={onClose}
+        nombreMedioPago={nombreMedio}
+        instrucciones={instruccionesMedio}
         montoTotal={montoTotal}
+        recargoPorcentaje={recargoPorcentaje}
         concepto={concepto}
         codigoSeguridad={codigoSeguridad}
         textoConfirmar={textoConfirmar}
@@ -116,6 +122,7 @@ export default function PaymentMethodModalDispatcher({
         isOpen={isOpen}
         onClose={onClose}
         nombreMedioPago={nombreMedio}
+        instrucciones={instruccionesMedio}
         montoTotal={montoTotal}
         recargoPorcentaje={recargoPorcentaje}
         concepto={concepto}
@@ -134,7 +141,32 @@ export default function PaymentMethodModalDispatcher({
     );
   }
 
-  // Por defecto: EFECTIVO u OTRO medio presencial
+  if (tipoModal === TIPOS_MODAL_PAGO.PERSONALIZADO || tipoModal === TIPOS_MODAL_PAGO.OTRO) {
+    return (
+      <OtroMedioPagoModal
+        isOpen={isOpen}
+        onClose={onClose}
+        nombreMedioPago={nombreMedio}
+        instrucciones={instruccionesMedio}
+        montoTotal={montoTotal}
+        recargoPorcentaje={recargoPorcentaje}
+        concepto={concepto}
+        codigoSeguridad={codigoSeguridad}
+        textoConfirmar={textoConfirmar}
+        procesando={procesando}
+        onConfirmar={(payload) =>
+          onPagoConfirmado?.({
+            ...payload,
+            idVenta,
+            tipoModal,
+            medioPago
+          })
+        }
+      />
+    );
+  }
+
+  // Efectivo en sucursal
   return (
     <EfectivoPaymentModal
       isOpen={isOpen}

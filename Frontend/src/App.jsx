@@ -33,6 +33,7 @@ const RegisterDeviceScreen = lazy(() => import('./pages/client/RegisterDeviceScr
 const MisDispositivos = lazy(() => import('./pages/client/MisDispositivos'));
 const DispositivoDetalle = lazy(() => import('./pages/client/DispositivoDetalle'));
 const ReparacionDetalle = lazy(() => import('./pages/client/ReparacionDetalle'));
+const ClientPurchaseHistoryScreen = lazy(() => import('./pages/client/ClientPurchaseHistoryScreen'));
 
 // Módulos de Técnico y Caja
 const TechnicianTasksScreen = lazy(() => import('./pages/dashboards/TechnicianTasksScreen'));
@@ -135,7 +136,8 @@ function App() {
 
             {/* Rutas Protegidas: Requiere autenticación Y perfil 100% completo */}
             <Route element={<ProtectedRoute />}>
-              {/* Dispositivos y Reparaciones del Cliente */}
+              {/* Dispositivos, Reparaciones e Historial de Compras del Cliente */}
+              <Route path="/cliente/compras" element={<ClientPurchaseHistoryScreen />} />
               <Route path="/cliente/dispositivos" element={<MisDispositivos />} />
               <Route path="/cliente/dispositivos/nuevo" element={<RegisterDeviceScreen />} />
               <Route path="/cliente/dispositivos/:id_dispositivo" element={<DispositivoDetalle />} />

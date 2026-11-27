@@ -110,7 +110,7 @@ export default function MediosPagoScreen() {
   }, [mediosPago]);
 
   // CU-82: Registrar nuevo medio de pago
-  const handleRegistrar = async ({ nombre, recargo }) => {
+  const handleRegistrar = async ({ nombre, recargo, tipo_flujo, instrucciones }) => {
     setErrorCreacion('');
     setReactivacionPendiente(null);
     setCreando(true);
@@ -120,7 +120,9 @@ export default function MediosPagoScreen() {
         `${API_BASE_URL}/api/sales/medios-pago/registrar/`,
         {
           nombre,
-          recargo: parseFloat(recargo) || 0.00
+          recargo: parseFloat(recargo) || 0.00,
+          tipo_flujo: tipo_flujo || undefined,
+          instrucciones: instrucciones || null
         },
         { headers: { Authorization: `Bearer ${token}` } }
       );
@@ -138,6 +140,8 @@ export default function MediosPagoScreen() {
         setReactivacionPendiente({
           nombre,
           recargo: parseFloat(recargo) || 0.00,
+          tipo_flujo: tipo_flujo || undefined,
+          instrucciones: instrucciones || null,
           mensaje: detail.confirmar_reactivacion
         });
       } else {
@@ -164,6 +168,8 @@ export default function MediosPagoScreen() {
         {
           nombre: reactivacionPendiente.nombre,
           recargo: reactivacionPendiente.recargo,
+          tipo_flujo: reactivacionPendiente.tipo_flujo,
+          instrucciones: reactivacionPendiente.instrucciones ?? null,
           confirmar_reactivacion: true
         },
         { headers: { Authorization: `Bearer ${token}` } }
@@ -351,13 +357,40 @@ export default function MediosPagoScreen() {
       key: 'nombre_medio_pago',
       header: 'Canal de Cobro',
       render: (item) => (
-        <div className="flex items-center gap-2">
-          <span className="text-base">💳</span>
-          <span className="font-bold text-white text-xs">
-            {item.nombre_medio_pago || item.nombre}
-          </span>
+        <div className="flex flex-col gap-0.5">
+          <div className="flex items-center gap-2">
+            <span className="text-base">💳</span>
+            <span className="font-bold text-white text-xs">
+              {item.nombre_medio_pago || item.nombre}
+            </span>
+          </div>
+          {item.instrucciones && (
+            <span className="text-[11px] text-slate-400 truncate max-w-[260px]" title={item.instrucciones}>
+              {item.instrucciones}
+            </span>
+          )}
         </div>
       )
+    },
+    {
+      key: 'tipo_flujo',
+      header: 'Flujo de Checkout',
+      render: (item) => {
+        const flujo = String(item.tipo_flujo || 'PERSONALIZADO').toUpperCase();
+        const estilos = {
+          MERCADOPAGO: { label: 'Mercado Pago', cls: 'bg-sky-500/15 text-sky-300 border-sky-500/30' },
+          TRANSFERENCIA: { label: 'Transferencia / Billetera', cls: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30' },
+          TARJETA: { label: 'Tarjeta Débito / Crédito', cls: 'bg-violet-500/15 text-violet-300 border-violet-500/30' },
+          EFECTIVO: { label: 'Efectivo en Local', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' },
+          PERSONALIZADO: { label: 'Personalizado / A coordinar', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/30' }
+        };
+        const badge = estilos[flujo] || estilos.PERSONALIZADO;
+        return (
+          <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${badge.cls}`}>
+            {badge.label}
+          </span>
+        );
+      }
     },
     {
       key: 'recargo',

@@ -1435,3 +1435,64 @@ class ReporteInspeccionVentasApi(APIView):
 
         return Response(reporte, status=status.HTTP_200_OK)
 
+
+class HistorialComprasClienteApi(APIView):
+    """
+    Portal del Cliente: Consulta y filtrado del historial de compras propias.
+    Espeja los filtros de Cobros y Pagos sin exponer ningún ID interno de base de datos.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        from sales_app.serializers import (
+            FiltrarHistorialComprasClienteInputSerializer,
+            HistorialCompraClienteOutputSerializer,
+        )
+        from sales_app.selectors import filtrar_historial_compras_cliente
+
+        serializer = FiltrarHistorialComprasClienteInputSerializer(data=request.query_params)
+        serializer.is_valid(raise_exception=True)
+
+        datos = filtrar_historial_compras_cliente(
+            usuario=request.user,
+            filtros=serializer.validated_data
+        )
+        output = HistorialCompraClienteOutputSerializer(datos['resultados'], many=True)
+
+        return Response({
+            'total_compras': datos['total_compras'],
+            'resumen': datos['resumen'],
+            'medios_disponibles': datos['medios_disponibles'],
+            'resultados': output.data,
+        }, status=status.HTTP_200_OK)
+
+
+class DescargarFacturaPorCodigoApi(APIView):
+    """
+    Permite al cliente descargar su comprobante fiscal PDF utilizando únicamente
+    el código de seguridad de la compra (protección estricta contra exposición de IDs).
+    """
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, codigo_sec):
+        from django.http import FileResponse
+        from sales_app.selectors import obtener_factura_pdf_por_codigo
+
+        try:
+            ruta_abs, nombre_descarga = obtener_factura_pdf_por_codigo(
+                codigo_sec=codigo_sec,
+                usuario=request.user
+            )
+            archivo = open(ruta_abs, 'rb')
+            response = FileResponse(archivo, content_type='application/pdf')
+            response['Content-Disposition'] = f'attachment; filename="{nombre_descarga}"'
+            return response
+        except DjangoValidationError as e:
+            msg = e.messages[0] if hasattr(e, 'messages') else str(e)
+            return Response({"error": msg}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response(
+                {"error": f"Inconveniente al recuperar el comprobante PDF: {str(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
