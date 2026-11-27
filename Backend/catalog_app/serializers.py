@@ -176,13 +176,13 @@ class ProductoTiendaOutputSerializer(serializers.Serializer):
     precio_venta = serializers.DecimalField(max_digits=10, decimal_places=2)
     id_categoria = serializers.IntegerField(allow_null=True)
     categoria_nombre = serializers.CharField(allow_blank=True)
+    categorias = serializers.ListField(required=False, default=list)
     id_marca = serializers.IntegerField(allow_null=True, required=False, default=None)
     marca_nombre = serializers.CharField(allow_blank=True, allow_null=True, required=False, default='')
-    id_modelo = serializers.IntegerField(source='id_modelo_id', allow_null=True, required=False)
+    id_modelo = serializers.IntegerField(allow_null=True, required=False, default=None)
     modelo_nombre = serializers.CharField(allow_blank=True, allow_null=True, required=False, default='')
     id_tipo_dispositivo = serializers.IntegerField(allow_null=True, required=False, default=None)
     tipo_dispositivo_nombre = serializers.CharField(allow_blank=True, allow_null=True, required=False, default='')
-    imagen_principal = serializers.CharField(allow_blank=True, allow_null=True, required=False)
     imagenes = serializers.ListField(child=serializers.CharField(), required=False, default=list)
     stock_disponible = serializers.IntegerField()
     en_stock = serializers.BooleanField()
@@ -191,9 +191,9 @@ class ProductoTiendaOutputSerializer(serializers.Serializer):
     precio_final = serializers.DecimalField(max_digits=10, decimal_places=2, required=False)
     motivo_descuento = serializers.CharField(allow_blank=True, allow_null=True, required=False, default='')
     tipo_compatibilidad = serializers.CharField(required=False, default='MONO_MODELO')
-    es_universal = serializers.BooleanField(required=False, default=False)
     modelos_compatibles = serializers.ListField(child=serializers.CharField(), required=False, default=list)
     marcas_compatibles = serializers.ListField(child=serializers.CharField(), required=False, default=list)
+    tipos_dispositivo_compatibles = serializers.ListField(child=serializers.CharField(), required=False, default=list)
 
 
 class ProductoCreateInputSerializer(serializers.Serializer):
@@ -245,6 +245,11 @@ class ProductoCreateInputSerializer(serializers.Serializer):
         default=list
     )
     ids_marcas_compatibles = serializers.ListField(
+        child=serializers.IntegerField(),
+        required=False,
+        default=list
+    )
+    ids_tipos_dispositivo_compatibles = serializers.ListField(
         child=serializers.IntegerField(),
         required=False,
         default=list
@@ -383,17 +388,25 @@ class ProductoCreateInputSerializer(serializers.Serializer):
             if not attrs.get('marca') and marcas_encontradas:
                 attrs['marca'] = marcas_encontradas[0]
 
-        # 1.f Validar Tipo de Dispositivo (Opcional)
+        # 1.f Validar Tipos de Dispositivo Compatibles (N a M)
+        from .models import TipoDispositivo
+        ids_tipos_disp = list(attrs.get('ids_tipos_dispositivo_compatibles') or [])
         id_tipo_dispositivo = attrs.get('id_tipo_dispositivo')
-        if id_tipo_dispositivo:
-            from .models import TipoDispositivo
-            try:
-                attrs['tipo_dispositivo'] = TipoDispositivo.objects.get(id_tipo_dispositivo=id_tipo_dispositivo)
-            except TipoDispositivo.DoesNotExist:
-                raise serializers.ValidationError({'id_tipo_dispositivo': 'El tipo de dispositivo seleccionado no existe.'})
-        elif attrs.get('modelo') and getattr(attrs['modelo'], 'id_tipo_dispositivo', None):
-            attrs['tipo_dispositivo'] = attrs['modelo'].id_tipo_dispositivo
-            attrs['id_tipo_dispositivo'] = attrs['tipo_dispositivo'].id_tipo_dispositivo
+        if id_tipo_dispositivo and id_tipo_dispositivo not in ids_tipos_disp:
+            ids_tipos_disp.insert(0, id_tipo_dispositivo)
+
+        if ids_tipos_disp:
+            tipos_encontrados = list(TipoDispositivo.objects.filter(id_tipo_dispositivo__in=ids_tipos_disp))
+            ids_existentes_tipos = {t.id_tipo_dispositivo for t in tipos_encontrados}
+            ids_faltantes_tipos = set(ids_tipos_disp) - ids_existentes_tipos
+            if ids_faltantes_tipos:
+                raise serializers.ValidationError({
+                    'ids_tipos_dispositivo_compatibles': f'Los siguientes tipos de dispositivo no existen: {list(ids_faltantes_tipos)}.'
+                })
+            attrs['tipos_dispositivo_compatibles_objs'] = tipos_encontrados
+            attrs['ids_tipos_dispositivo_compatibles'] = ids_tipos_disp
+            attrs['tipo_dispositivo'] = tipos_encontrados[0]
+            attrs['id_tipo_dispositivo'] = tipos_encontrados[0].id_tipo_dispositivo
 
         # 1.g Resolver y Validar Tipo de Compatibilidad (CU-12)
         from catalog_app.models import TipoCompatibilidadProducto
@@ -406,7 +419,7 @@ class ProductoCreateInputSerializer(serializers.Serializer):
 
             if tipo_comp == TipoCompatibilidadProducto.MONO_MODELO:
                 if not attrs.get('modelo') and not attrs.get('id_modelo') and not ids_modelos:
-                    raise serializers.ValidationError({'id_modelo': 'Debe seleccionar un modelo específico comercial para el modo Mono-Modelo.'})
+                    raise serializers.ValidationError({'ids_modelos_compatibles': 'Debe seleccionar un modelo específico comercial para el modo Mono-Modelo.'})
             elif tipo_comp == TipoCompatibilidadProducto.MULTI_MODELO:
                 if not ids_modelos or len(ids_modelos) == 0:
                     raise serializers.ValidationError({'ids_modelos_compatibles': 'Debe seleccionar al menos un modelo compatible para el modo Multi-Modelo.'})
@@ -414,8 +427,8 @@ class ProductoCreateInputSerializer(serializers.Serializer):
                 if not ids_marcas or len(ids_marcas) == 0:
                     raise serializers.ValidationError({'ids_marcas_compatibles': 'Debe seleccionar al menos una marca compatible para el modo Por Marcas.'})
             elif tipo_comp == TipoCompatibilidadProducto.TIPO_DISPOSITIVO:
-                if not attrs.get('tipo_dispositivo') and not attrs.get('id_tipo_dispositivo'):
-                    raise serializers.ValidationError({'id_tipo_dispositivo': 'Debe seleccionar un tipo de dispositivo compatible.'})
+                if not ids_tipos_disp:
+                    raise serializers.ValidationError({'ids_tipos_dispositivo_compatibles': 'Debe seleccionar al menos un tipo de dispositivo compatible.'})
             elif tipo_comp == TipoCompatibilidadProducto.UNIVERSAL:
                 es_universal = True
         else:
@@ -427,17 +440,13 @@ class ProductoCreateInputSerializer(serializers.Serializer):
                 tipo_comp = TipoCompatibilidadProducto.MONO_MODELO
             elif ids_marcas:
                 tipo_comp = TipoCompatibilidadProducto.MARCAS
-            elif attrs.get('id_tipo_dispositivo'):
+            elif ids_tipos_disp:
                 tipo_comp = TipoCompatibilidadProducto.TIPO_DISPOSITIVO
             else:
                 tipo_comp = TipoCompatibilidadProducto.UNIVERSAL
                 es_universal = True
 
-        if tipo_comp == TipoCompatibilidadProducto.UNIVERSAL:
-            es_universal = True
-        else:
-            es_universal = False
-
+        es_universal = (tipo_comp == TipoCompatibilidadProducto.UNIVERSAL)
         attrs['tipo_compatibilidad'] = tipo_comp
         attrs['es_universal'] = es_universal
 
@@ -472,22 +481,86 @@ class ProductoCreateOutputSerializer(serializers.Serializer):
     apto_reparacion = serializers.BooleanField()
     apto_consumible = serializers.BooleanField()
     modulo_automatico = serializers.BooleanField()
-    id_categoria = serializers.IntegerField(source='id_categoria_id')
-    categoria_nombre = serializers.CharField()
-    id_marca = serializers.IntegerField(source='id_modelo.id_marca_id', allow_null=True, required=False, default=None)
-    marca = serializers.CharField(source='id_modelo.id_marca.nombre', allow_null=True, required=False, default='')
-    id_modelo = serializers.IntegerField(source='id_modelo_id', allow_null=True, required=False)
-    modelo = serializers.CharField(source='id_modelo.nombre', allow_null=True, required=False, default='')
-    id_tipo_dispositivo = serializers.IntegerField(source='id_modelo.id_tipo_dispositivo_id', allow_null=True, required=False, default=None)
-    tipo_dispositivo = serializers.CharField(source='id_modelo.id_tipo_dispositivo.nombre', allow_null=True, required=False, default='')
-    imagen_principal = serializers.CharField(allow_blank=True, allow_null=True, required=False, default='')
+    id_categoria = serializers.SerializerMethodField()
+    categoria_nombre = serializers.SerializerMethodField()
+    ids_categorias = serializers.SerializerMethodField()
+    id_marca = serializers.SerializerMethodField()
+    marca = serializers.SerializerMethodField()
+    id_modelo = serializers.SerializerMethodField()
+    modelo = serializers.SerializerMethodField()
+    id_tipo_dispositivo = serializers.SerializerMethodField()
+    tipo_dispositivo = serializers.SerializerMethodField()
     imagenes = serializers.SerializerMethodField(required=False)
     tipo_compatibilidad = serializers.CharField(required=False, default='MONO_MODELO')
-    es_universal = serializers.BooleanField(required=False, default=False)
     ids_modelos_compatibles = serializers.SerializerMethodField(required=False)
     ids_marcas_compatibles = serializers.SerializerMethodField(required=False)
+    ids_tipos_dispositivo_compatibles = serializers.SerializerMethodField(required=False)
     stock_inicial = serializers.IntegerField()
     stock_minimo = serializers.IntegerField()
+
+    def _primer_modelo(self, obj):
+        if hasattr(obj, 'modelos_compatibles'):
+            return obj.modelos_compatibles.select_related('id_marca', 'id_tipo_dispositivo').first()
+        return None
+
+    def get_ids_categorias(self, obj):
+        if hasattr(obj, 'categorias_detalle'):
+            return list(obj.categorias_detalle.values_list('id_categoria_id', flat=True))
+        return []
+
+    def get_id_categoria(self, obj):
+        ids = self.get_ids_categorias(obj)
+        return ids[0] if ids else None
+
+    def get_categoria_nombre(self, obj):
+        if getattr(obj, 'categoria_nombre', None):
+            return obj.categoria_nombre
+        if hasattr(obj, 'categorias_detalle'):
+            primer = obj.categorias_detalle.select_related('id_categoria').first()
+            return primer.id_categoria.nombre if primer else ''
+        return ''
+
+    def get_id_modelo(self, obj):
+        mod = self._primer_modelo(obj)
+        return mod.id_modelo if mod else None
+
+    def get_modelo(self, obj):
+        mod = self._primer_modelo(obj)
+        return mod.nombre if mod else ''
+
+    def get_id_marca(self, obj):
+        mod = self._primer_modelo(obj)
+        if mod and mod.id_marca_id:
+            return mod.id_marca_id
+        if hasattr(obj, 'marcas_compatibles'):
+            primera = obj.marcas_compatibles.first()
+            return primera.id_marca if primera else None
+        return None
+
+    def get_marca(self, obj):
+        mod = self._primer_modelo(obj)
+        if mod and mod.id_marca:
+            return mod.id_marca.nombre
+        if hasattr(obj, 'marcas_compatibles'):
+            primera = obj.marcas_compatibles.first()
+            return primera.nombre if primera else ''
+        return ''
+
+    def get_id_tipo_dispositivo(self, obj):
+        if hasattr(obj, 'tipos_dispositivo_compatibles'):
+            primero = obj.tipos_dispositivo_compatibles.first()
+            if primero:
+                return primero.id_tipo_dispositivo
+        mod = self._primer_modelo(obj)
+        return mod.id_tipo_dispositivo_id if mod else None
+
+    def get_tipo_dispositivo(self, obj):
+        if hasattr(obj, 'tipos_dispositivo_compatibles'):
+            primero = obj.tipos_dispositivo_compatibles.first()
+            if primero:
+                return primero.nombre
+        mod = self._primer_modelo(obj)
+        return mod.id_tipo_dispositivo.nombre if (mod and mod.id_tipo_dispositivo) else ''
 
     def get_ids_modelos_compatibles(self, obj):
         if hasattr(obj, 'modelos_compatibles'):
@@ -499,10 +572,19 @@ class ProductoCreateOutputSerializer(serializers.Serializer):
             return list(obj.marcas_compatibles.values_list('id_marca', flat=True))
         return []
 
+    def get_ids_tipos_dispositivo_compatibles(self, obj):
+        if hasattr(obj, 'tipos_dispositivo_compatibles'):
+            return list(obj.tipos_dispositivo_compatibles.values_list('id_tipo_dispositivo', flat=True))
+        return []
+
     def get_imagenes(self, obj):
         if hasattr(obj, 'imagenes'):
             return [img.url_imagen for img in obj.imagenes.all()]
         return []
+
+    def get_imagen_principal(self, obj):
+        imgs = self.get_imagenes(obj)
+        return imgs[0] if imgs else ''
 
 
 class ProductoUpdateInputSerializer(serializers.Serializer):
@@ -555,6 +637,11 @@ class ProductoUpdateInputSerializer(serializers.Serializer):
         default=list
     )
     ids_marcas_compatibles = serializers.ListField(
+        child=serializers.IntegerField(),
+        required=False,
+        default=list
+    )
+    ids_tipos_dispositivo_compatibles = serializers.ListField(
         child=serializers.IntegerField(),
         required=False,
         default=list
@@ -692,16 +779,24 @@ class ProductoUpdateInputSerializer(serializers.Serializer):
             if not attrs.get('marca') and marcas_encontradas:
                 attrs['marca'] = marcas_encontradas[0]
 
-        # 4. Validar Tipo de Dispositivo
+        # 4. Validar Tipos de Dispositivo Compatibles (N a M)
+        ids_tipos_disp = list(attrs.get('ids_tipos_dispositivo_compatibles') or [])
         id_tipo_dispositivo = attrs.get('id_tipo_dispositivo')
-        if id_tipo_dispositivo:
-            try:
-                attrs['tipo_dispositivo'] = TipoDispositivo.objects.get(id_tipo_dispositivo=id_tipo_dispositivo)
-            except TipoDispositivo.DoesNotExist:
-                raise serializers.ValidationError({'id_tipo_dispositivo': 'El tipo de dispositivo seleccionado no existe.'})
-        elif attrs.get('modelo') and getattr(attrs['modelo'], 'id_tipo_dispositivo', None):
-            attrs['tipo_dispositivo'] = attrs['modelo'].id_tipo_dispositivo
-            attrs['id_tipo_dispositivo'] = attrs['tipo_dispositivo'].id_tipo_dispositivo
+        if id_tipo_dispositivo and id_tipo_dispositivo not in ids_tipos_disp:
+            ids_tipos_disp.insert(0, id_tipo_dispositivo)
+
+        if ids_tipos_disp:
+            tipos_encontrados = list(TipoDispositivo.objects.filter(id_tipo_dispositivo__in=ids_tipos_disp))
+            ids_existentes_tipos = {t.id_tipo_dispositivo for t in tipos_encontrados}
+            ids_faltantes_tipos = set(ids_tipos_disp) - ids_existentes_tipos
+            if ids_faltantes_tipos:
+                raise serializers.ValidationError({
+                    'ids_tipos_dispositivo_compatibles': f'Los siguientes tipos de dispositivo no existen: {list(ids_faltantes_tipos)}.'
+                })
+            attrs['tipos_dispositivo_compatibles_objs'] = tipos_encontrados
+            attrs['ids_tipos_dispositivo_compatibles'] = ids_tipos_disp
+            attrs['tipo_dispositivo'] = tipos_encontrados[0]
+            attrs['id_tipo_dispositivo'] = tipos_encontrados[0].id_tipo_dispositivo
 
         # 4.b Resolver y Validar Tipo de Compatibilidad (CU-68)
         from catalog_app.models import TipoCompatibilidadProducto
@@ -714,7 +809,7 @@ class ProductoUpdateInputSerializer(serializers.Serializer):
 
             if tipo_comp == TipoCompatibilidadProducto.MONO_MODELO:
                 if not attrs.get('modelo') and not attrs.get('id_modelo') and not ids_modelos:
-                    raise serializers.ValidationError({'id_modelo': 'Debe seleccionar un modelo específico comercial para el modo Mono-Modelo.'})
+                    raise serializers.ValidationError({'ids_modelos_compatibles': 'Debe seleccionar un modelo específico comercial para el modo Mono-Modelo.'})
             elif tipo_comp == TipoCompatibilidadProducto.MULTI_MODELO:
                 if not ids_modelos or len(ids_modelos) == 0:
                     raise serializers.ValidationError({'ids_modelos_compatibles': 'Debe seleccionar al menos un modelo compatible para el modo Multi-Modelo.'})
@@ -722,8 +817,8 @@ class ProductoUpdateInputSerializer(serializers.Serializer):
                 if not ids_marcas or len(ids_marcas) == 0:
                     raise serializers.ValidationError({'ids_marcas_compatibles': 'Debe seleccionar al menos una marca compatible para el modo Por Marcas.'})
             elif tipo_comp == TipoCompatibilidadProducto.TIPO_DISPOSITIVO:
-                if not attrs.get('tipo_dispositivo') and not attrs.get('id_tipo_dispositivo'):
-                    raise serializers.ValidationError({'id_tipo_dispositivo': 'Debe seleccionar un tipo de dispositivo compatible.'})
+                if not ids_tipos_disp:
+                    raise serializers.ValidationError({'ids_tipos_dispositivo_compatibles': 'Debe seleccionar al menos un tipo de dispositivo compatible.'})
             elif tipo_comp == TipoCompatibilidadProducto.UNIVERSAL:
                 es_universal = True
         else:
@@ -735,17 +830,13 @@ class ProductoUpdateInputSerializer(serializers.Serializer):
                 tipo_comp = TipoCompatibilidadProducto.MONO_MODELO
             elif ids_marcas:
                 tipo_comp = TipoCompatibilidadProducto.MARCAS
-            elif attrs.get('id_tipo_dispositivo'):
+            elif ids_tipos_disp:
                 tipo_comp = TipoCompatibilidadProducto.TIPO_DISPOSITIVO
             else:
                 tipo_comp = TipoCompatibilidadProducto.UNIVERSAL
                 es_universal = True
 
-        if tipo_comp == TipoCompatibilidadProducto.UNIVERSAL:
-            es_universal = True
-        else:
-            es_universal = False
-
+        es_universal = (tipo_comp == TipoCompatibilidadProducto.UNIVERSAL)
         attrs['tipo_compatibilidad'] = tipo_comp
         attrs['es_universal'] = es_universal
 
@@ -783,68 +874,103 @@ class ProductoDetailOutputSerializer(serializers.Serializer):
     apto_consumible = serializers.BooleanField()
     consumible = serializers.BooleanField(source='apto_consumible')
     modulo_automatico = serializers.BooleanField()
-    id_categoria = serializers.IntegerField(source='id_categoria_id', allow_null=True)
-    categoria_nombre = serializers.CharField(source='id_categoria.nombre', allow_null=True, default='')
+    id_categoria = serializers.SerializerMethodField()
+    categoria_nombre = serializers.SerializerMethodField()
     categorias = serializers.SerializerMethodField()
     ids_categorias = serializers.SerializerMethodField()
     tipo_compatibilidad = serializers.CharField(required=False, default='MONO_MODELO')
-    es_universal = serializers.BooleanField(required=False, default=False)
     id_tipo_dispositivo = serializers.SerializerMethodField()
     tipo_dispositivo_nombre = serializers.SerializerMethodField()
+    tipos_dispositivo_compatibles = serializers.SerializerMethodField()
+    ids_tipos_dispositivo_compatibles = serializers.SerializerMethodField()
     id_marca = serializers.SerializerMethodField()
     marca_nombre = serializers.SerializerMethodField()
-    id_modelo = serializers.IntegerField(source='id_modelo_id', allow_null=True, required=False)
-    modelo_nombre = serializers.CharField(source='id_modelo.nombre', allow_null=True, required=False, default='')
+    id_modelo = serializers.SerializerMethodField()
+    modelo_nombre = serializers.SerializerMethodField()
     modelos_compatibles = serializers.SerializerMethodField()
     ids_modelos_compatibles = serializers.SerializerMethodField()
     marcas_compatibles = serializers.SerializerMethodField()
     ids_marcas_compatibles = serializers.SerializerMethodField()
-    imagen_principal = serializers.CharField(allow_blank=True, allow_null=True, default='')
     imagenes = serializers.SerializerMethodField()
     stock_minimo = serializers.SerializerMethodField()
     stock_actual = serializers.SerializerMethodField()
 
-    def get_id_tipo_dispositivo(self, obj):
-        if obj.id_tipo_dispositivo_id:
-            return obj.id_tipo_dispositivo_id
-        if obj.id_modelo and obj.id_modelo.id_tipo_dispositivo_id:
-            return obj.id_modelo.id_tipo_dispositivo_id
+    def _primer_modelo(self, obj):
+        if hasattr(obj, 'modelos_compatibles'):
+            modelos = list(obj.modelos_compatibles.all())
+            return modelos[0] if modelos else None
         return None
+
+    def get_id_categoria(self, obj):
+        cats = self.get_categorias(obj)
+        return cats[0]['id_categoria'] if cats else None
+
+    def get_categoria_nombre(self, obj):
+        cats = self.get_categorias(obj)
+        return cats[0]['nombre'] if cats else ''
+
+    def get_tipos_dispositivo_compatibles(self, obj):
+        if hasattr(obj, 'tipos_dispositivo_compatibles'):
+            return [
+                {'id_tipo_dispositivo': t.id_tipo_dispositivo, 'nombre': t.nombre}
+                for t in obj.tipos_dispositivo_compatibles.all()
+            ]
+        return []
+
+    def get_ids_tipos_dispositivo_compatibles(self, obj):
+        return [t['id_tipo_dispositivo'] for t in self.get_tipos_dispositivo_compatibles(obj)]
+
+    def get_id_tipo_dispositivo(self, obj):
+        tipos = self.get_tipos_dispositivo_compatibles(obj)
+        if tipos:
+            return tipos[0]['id_tipo_dispositivo']
+        mod = self._primer_modelo(obj)
+        return mod.id_tipo_dispositivo_id if mod else None
 
     def get_tipo_dispositivo_nombre(self, obj):
-        if obj.id_tipo_dispositivo_id and obj.id_tipo_dispositivo:
-            return obj.id_tipo_dispositivo.nombre
-        if obj.id_modelo and obj.id_modelo.id_tipo_dispositivo:
-            return obj.id_modelo.id_tipo_dispositivo.nombre
-        return ''
+        tipos = self.get_tipos_dispositivo_compatibles(obj)
+        if tipos:
+            return tipos[0]['nombre']
+        mod = self._primer_modelo(obj)
+        return mod.id_tipo_dispositivo.nombre if (mod and mod.id_tipo_dispositivo) else ''
+
+    def get_id_modelo(self, obj):
+        mod = self._primer_modelo(obj)
+        return mod.id_modelo if mod else None
+
+    def get_modelo_nombre(self, obj):
+        mod = self._primer_modelo(obj)
+        return mod.nombre if mod else ''
 
     def get_id_marca(self, obj):
-        if obj.id_modelo and obj.id_modelo.id_marca_id:
-            return obj.id_modelo.id_marca_id
-        if hasattr(obj, 'marcas_compatibles'):
-            primera = obj.marcas_compatibles.first()
-            if primera:
-                return primera.id_marca
-        return None
+        mod = self._primer_modelo(obj)
+        if mod and mod.id_marca_id:
+            return mod.id_marca_id
+        marcas = self.get_marcas_compatibles(obj)
+        return marcas[0]['id_marca'] if marcas else None
 
     def get_marca_nombre(self, obj):
-        if obj.id_modelo and obj.id_modelo.id_marca:
-            return obj.id_modelo.id_marca.nombre
-        if hasattr(obj, 'marcas_compatibles'):
-            primera = obj.marcas_compatibles.first()
-            if primera:
-                return primera.nombre
-        return ''
+        mod = self._primer_modelo(obj)
+        if mod and mod.id_marca:
+            return mod.id_marca.nombre
+        marcas = self.get_marcas_compatibles(obj)
+        return marcas[0]['nombre'] if marcas else ''
 
     def get_modelos_compatibles(self, obj):
         if hasattr(obj, 'modelos_compatibles'):
-            return [{'id_modelo': m.id_modelo, 'nombre': m.nombre, 'id_marca': m.id_marca_id, 'marca_nombre': m.id_marca.nombre if m.id_marca else ''} for m in obj.modelos_compatibles.select_related('id_marca').all()]
+            return [
+                {
+                    'id_modelo': m.id_modelo,
+                    'nombre': m.nombre,
+                    'id_marca': m.id_marca_id,
+                    'marca_nombre': m.id_marca.nombre if m.id_marca else ''
+                }
+                for m in obj.modelos_compatibles.all()
+            ]
         return []
 
     def get_ids_modelos_compatibles(self, obj):
-        if hasattr(obj, 'modelos_compatibles'):
-            return list(obj.modelos_compatibles.values_list('id_modelo', flat=True))
-        return []
+        return [m['id_modelo'] for m in self.get_modelos_compatibles(obj)]
 
     def get_marcas_compatibles(self, obj):
         if hasattr(obj, 'marcas_compatibles'):
@@ -852,9 +978,7 @@ class ProductoDetailOutputSerializer(serializers.Serializer):
         return []
 
     def get_ids_marcas_compatibles(self, obj):
-        if hasattr(obj, 'marcas_compatibles'):
-            return list(obj.marcas_compatibles.values_list('id_marca', flat=True))
-        return []
+        return [m['id_marca'] for m in self.get_marcas_compatibles(obj)]
 
     def get_categorias(self, obj):
         if hasattr(obj, 'categorias_detalle'):
@@ -865,8 +989,6 @@ class ProductoDetailOutputSerializer(serializers.Serializer):
             cats = list(obj.categorias.all())
             if cats:
                 return [{'id_categoria': c.id_categoria, 'nombre': c.nombre} for c in cats]
-        if getattr(obj, 'id_categoria', None):
-            return [{'id_categoria': obj.id_categoria.id_categoria, 'nombre': obj.id_categoria.nombre}]
         return []
 
     def get_ids_categorias(self, obj):
@@ -877,6 +999,10 @@ class ProductoDetailOutputSerializer(serializers.Serializer):
         if hasattr(obj, 'imagenes'):
             return [img.url_imagen for img in obj.imagenes.all()]
         return []
+
+    def get_imagen_principal(self, obj):
+        imgs = self.get_imagenes(obj)
+        return imgs[0] if imgs else ''
 
     def get_stock_minimo(self, obj):
         if hasattr(obj, 'stock_minimo_calculado') and obj.stock_minimo_calculado is not None:

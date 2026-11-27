@@ -487,8 +487,8 @@ class GenerarSolicitudCotizacionTestCase(TestCase):
             apto_reparacion=True,
             apto_consumible=False,
             modulo_automatico=True,
-            id_categoria=self.categoria
         )
+        self.producto1.categorias.add(self.categoria)
         self.producto2 = Producto.objects.create(
             nombre="Batería Original Samsung S22",
             descripcion="Batería Li-ion 3700mAh",
@@ -498,8 +498,8 @@ class GenerarSolicitudCotizacionTestCase(TestCase):
             apto_reparacion=True,
             apto_consumible=False,
             modulo_automatico=True,
-            id_categoria=self.categoria
         )
+        self.producto2.categorias.add(self.categoria)
 
         # Proveedores
         self.prov_activo_1 = Proveedor.objects.create(
@@ -716,8 +716,8 @@ class ConsultarSolicitudCotizacionTestCase(TestCase):
             apto_reparacion=True,
             apto_consumible=False,
             modulo_automatico=True,
-            id_categoria=self.categoria
         )
+        self.producto.categorias.add(self.categoria)
 
         # Proveedor
         self.proveedor = Proveedor.objects.create(
@@ -883,8 +883,8 @@ class ModificarSolicitudCotizacionTestCase(TestCase):
             apto_reparacion=True,
             apto_consumible=False,
             modulo_automatico=True,
-            id_categoria=self.categoria
         )
+        self.prod1.categorias.add(self.categoria)
         self.prod2 = Producto.objects.create(
             nombre="Pin de Carga Moto G20",
             descripcion="Módulo flex de carga",
@@ -894,8 +894,8 @@ class ModificarSolicitudCotizacionTestCase(TestCase):
             apto_reparacion=True,
             apto_consumible=False,
             modulo_automatico=True,
-            id_categoria=self.categoria
         )
+        self.prod2.categorias.add(self.categoria)
 
         # Proveedores
         self.prov_activo_1 = Proveedor.objects.create(
@@ -1139,8 +1139,8 @@ class EliminarSolicitudCotizacionTestCase(TestCase):
             apto_reparacion=True,
             apto_consumible=True,
             modulo_automatico=False,
-            id_categoria=self.categoria
         )
+        self.producto.categorias.add(self.categoria)
 
         # Solicitud 1: Borrador normal eliminable
         self.solicitud_borrador_libre = SolicitudCotizacion.objects.create(
@@ -1268,8 +1268,8 @@ class ResponderCotizacionTestCase(TestCase):
             apto_reparacion=True,
             apto_consumible=False,
             modulo_automatico=True,
-            id_categoria=self.categoria
         )
+        self.prod1.categorias.add(self.categoria)
         self.prod2 = Producto.objects.create(
             nombre="Batería Original iPhone 11",
             descripcion="Batería 3110 mAh",
@@ -1279,8 +1279,8 @@ class ResponderCotizacionTestCase(TestCase):
             apto_reparacion=True,
             apto_consumible=False,
             modulo_automatico=True,
-            id_categoria=self.categoria
         )
+        self.prod2.categorias.add(self.categoria)
 
         # Proveedores
         self.prov1 = Proveedor.objects.create(
@@ -1666,8 +1666,8 @@ class InspeccionarCotizacionesTestCase(TestCase):
             apto_reparacion=True,
             apto_consumible=False,
             modulo_automatico=True,
-            id_categoria=self.categoria
         )
+        self.prod.categorias.add(self.categoria)
 
         # Proveedor
         self.prov = Proveedor.objects.create(
@@ -1827,8 +1827,8 @@ class EvaluarCotizacionTestCase(TestCase):
             apto_reparacion=True,
             apto_consumible=False,
             modulo_automatico=True,
-            id_categoria=self.categoria
         )
+        self.prod.categorias.add(self.categoria)
 
         # Proveedor 1 y 2
         self.prov1 = Proveedor.objects.create(
@@ -2032,8 +2032,8 @@ class GenerarOrdenCompraTestCase(TestCase):
             apto_reparacion=True,
             apto_consumible=False,
             modulo_automatico=True,
-            id_categoria=self.categoria
         )
+        self.prod1.categorias.add(self.categoria)
         self.prod2 = Producto.objects.create(
             nombre="Flux Amtech 559",
             descripcion="Jeringa de flux para soldadura SMD",
@@ -2043,8 +2043,8 @@ class GenerarOrdenCompraTestCase(TestCase):
             apto_reparacion=True,
             apto_consumible=True,
             modulo_automatico=True,
-            id_categoria=self.categoria
         )
+        self.prod2.categorias.add(self.categoria)
         self.prod_sin_oferta = Producto.objects.create(
             nombre="Osciloscopio Digital Hantek",
             descripcion="Osciloscopio 100MHz",
@@ -2054,8 +2054,8 @@ class GenerarOrdenCompraTestCase(TestCase):
             apto_reparacion=True,
             apto_consumible=False,
             modulo_automatico=False,
-            id_categoria=self.categoria
         )
+        self.prod_sin_oferta.categorias.add(self.categoria)
 
         # Proveedor 1 (Con envío, mejor precio para prod1)
         self.prov1 = Proveedor.objects.create(
@@ -2309,8 +2309,8 @@ class RecepcionarCompraTestCase(TestCase):
             apto_reparacion=True,
             apto_consumible=False,
             modulo_automatico=True,
-            id_categoria=self.categoria
         )
+        self.prod1.categorias.add(self.categoria)
         self.prod2 = Producto.objects.create(
             nombre="Batería Samsung S21",
             descripcion="Batería 4000mAh original",
@@ -2320,8 +2320,8 @@ class RecepcionarCompraTestCase(TestCase):
             apto_reparacion=True,
             apto_consumible=True,
             modulo_automatico=True,
-            id_categoria=self.categoria
         )
+        self.prod2.categorias.add(self.categoria)
 
         # Proveedor
         self.proveedor = Proveedor.objects.create(
@@ -2743,8 +2743,8 @@ class ConsultarOrdenCompraTestCase(TestCase):
             apto_reparacion=True,
             apto_consumible=True,
             modulo_automatico=True,
-            id_categoria=self.categoria
         )
+        self.prod1.categorias.add(self.categoria)
         self.prod2 = Producto.objects.create(
             nombre="Estaño en Pasta Mechanic 183°C",
             descripcion="Pote 50g soldadura SMD",
@@ -2754,8 +2754,8 @@ class ConsultarOrdenCompraTestCase(TestCase):
             apto_reparacion=True,
             apto_consumible=True,
             modulo_automatico=True,
-            id_categoria=self.categoria
         )
+        self.prod2.categorias.add(self.categoria)
 
         # Proveedor
         self.proveedor = Proveedor.objects.create(
@@ -3160,8 +3160,8 @@ class FiltrarSolicitudCotizacionTestCase(TestCase):
             apto_reparacion=True,
             apto_consumible=False,
             modulo_automatico=True,
-            id_categoria=self.categoria
         )
+        self.prod_pantalla.categorias.add(self.categoria)
         self.prod_bateria = Producto.objects.create(
             nombre="Batería Original iPhone 11",
             descripcion="Batería 3110mAh",
@@ -3171,8 +3171,8 @@ class FiltrarSolicitudCotizacionTestCase(TestCase):
             apto_reparacion=True,
             apto_consumible=False,
             modulo_automatico=True,
-            id_categoria=self.categoria
         )
+        self.prod_bateria.categorias.add(self.categoria)
 
         # Solicitud 1: Borrador con pantalla
         self.sol1 = SolicitudCotizacion.objects.create(
@@ -3313,8 +3313,8 @@ class FiltrarCotizacionesTestCase(TestCase):
             apto_reparacion=True,
             apto_consumible=False,
             modulo_automatico=True,
-            id_categoria=self.categoria
         )
+        self.prod1.categorias.add(self.categoria)
         self.prod2 = Producto.objects.create(
             nombre="Batería iPhone 13",
             descripcion="Batería original 3227mAh",
@@ -3324,8 +3324,8 @@ class FiltrarCotizacionesTestCase(TestCase):
             apto_reparacion=True,
             apto_consumible=False,
             modulo_automatico=True,
-            id_categoria=self.categoria
         )
+        self.prod2.categorias.add(self.categoria)
 
         # Proveedores
         self.prov1 = Proveedor.objects.create(
@@ -3549,8 +3549,8 @@ class FiltrarOrdenesCompraTestCase(TestCase):
             apto_reparacion=True,
             apto_consumible=False,
             modulo_automatico=True,
-            id_categoria=self.categoria
         )
+        self.prod1.categorias.add(self.categoria)
         self.prod2 = Producto.objects.create(
             nombre="Pin de Carga USB-C S23",
             descripcion="Subplaca de carga original",
@@ -3560,8 +3560,8 @@ class FiltrarOrdenesCompraTestCase(TestCase):
             apto_reparacion=True,
             apto_consumible=False,
             modulo_automatico=True,
-            id_categoria=self.categoria
         )
+        self.prod2.categorias.add(self.categoria)
 
         # Proveedores
         self.prov1 = Proveedor.objects.create(
@@ -3844,8 +3844,8 @@ class MotorAbastecimientoAutomaticoTestCase(TestCase):
             apto_reparacion=True,
             apto_consumible=False,
             modulo_automatico=True,
-            id_categoria=self.cat_prod
         )
+        self.producto.categorias.add(self.cat_prod)
 
         from inventory_app.models import Stock, MovimientoStock
         self.stock = Stock.objects.create(id_producto=self.producto, stock_minimo=10)
@@ -4224,3 +4224,128 @@ class MotorAbastecimientoAutomaticoTestCase(TestCase):
             self.assertTrue(any(att[0].endswith('.pdf') for att in msg_oc.attachments))
 
 
+
+
+# ==============================================================================
+# INACTIVACIÓN AUTOMÁTICA DE PROVEEDORES SIN RESPUESTA EN X MESES (TESTS)
+# ==============================================================================
+
+class InactivacionAutomaticaProveedoresTestCase(TestCase):
+    """
+    Pruebas para el parámetro configurable `mesesInactividadProveedorSinRespuesta`
+    y la inactivación automática de proveedores que no contestan órdenes de compra.
+    """
+
+    def setUp(self):
+        from core_app.models import ConfiguracionSistema
+        self.client = APIClient()
+        self.rol_admin, _ = RolUsuario.objects.get_or_create(
+            codigo='ADMIN',
+            defaults={'nombre_rol': 'Administrador', 'descripcion': 'Rol Administrador'}
+        )
+        self.admin = Usuario.objects.create(
+            email='admin.inact.prov@test.com',
+            contrasena='hash_pwd',
+            id_rol=self.rol_admin,
+            fecha_registro=timezone.now().date(),
+            is_active=True
+        )
+        ConfiguracionSistema.objects.update_or_create(
+            clave='mesesInactividadProveedorSinRespuesta',
+            defaults={
+                'descripcion': 'Meses sin responder órdenes de compra antes de inactivar proveedor.',
+                'valor': '3'
+            }
+        )
+
+        # Proveedor 1: tiene OC enviada hace 4 meses sin respuesta -> DEBE inactivarse
+        self.prov_sin_respuesta = Proveedor.objects.create(
+            cuit_prov='30-44441111-2',
+            nombre_proveedor='Proveedor Silencioso SA',
+            correo='silencioso@test.com',
+            estado=True
+        )
+        OrdenCompra.objects.create(
+            fecha_emision=timezone.now().date() - timezone.timedelta(days=130),
+            estado_orden=OrdenCompra.ESTADO_ESPERANDO_ENTREGA,
+            sol_tec=False,
+            tipo_entrega=OrdenCompra.TIPO_ENTREGA_ENVIO,
+            cuit_prov=self.prov_sin_respuesta
+        )
+
+        # Proveedor 2: tiene OC antigua sin respuesta pero contestó otra hace 1 mes -> DEBE seguir activo
+        self.prov_activo = Proveedor.objects.create(
+            cuit_prov='30-44442222-3',
+            nombre_proveedor='Proveedor Cumplidor SRL',
+            correo='cumplidor@test.com',
+            estado=True
+        )
+        OrdenCompra.objects.create(
+            fecha_emision=timezone.now().date() - timezone.timedelta(days=140),
+            estado_orden=OrdenCompra.ESTADO_CANCELADA,
+            sol_tec=False,
+            tipo_entrega=OrdenCompra.TIPO_ENTREGA_ENVIO,
+            cuit_prov=self.prov_activo
+        )
+        OrdenCompra.objects.create(
+            fecha_emision=timezone.now().date() - timezone.timedelta(days=30),
+            fecha_recepcion=timezone.now().date() - timezone.timedelta(days=25),
+            estado_orden=OrdenCompra.ESTADO_ENTREGADA,
+            sol_tec=False,
+            tipo_entrega=OrdenCompra.TIPO_ENTREGA_ENVIO,
+            cuit_prov=self.prov_activo
+        )
+
+        # Proveedor 3: nuevo sin órdenes antiguas -> DEBE seguir activo
+        self.prov_nuevo = Proveedor.objects.create(
+            cuit_prov='30-44443333-4',
+            nombre_proveedor='Proveedor Nuevo SA',
+            correo='nuevo@test.com',
+            estado=True
+        )
+
+    def test_inactivacion_automatica_desactiva_y_genera_log(self):
+        from purchases_app.services import desactivar_proveedores_inactivos_sin_respuesta
+
+        resultado = desactivar_proveedores_inactivos_sin_respuesta(usuario_ejecutor=self.admin)
+
+        self.assertEqual(len(resultado), 1)
+        self.assertEqual(resultado[0]['cuit_prov'], self.prov_sin_respuesta.cuit_prov)
+
+        self.prov_sin_respuesta.refresh_from_db()
+        self.prov_activo.refresh_from_db()
+        self.prov_nuevo.refresh_from_db()
+
+        self.assertFalse(self.prov_sin_respuesta.estado)
+        self.assertTrue(self.prov_activo.estado)
+        self.assertTrue(self.prov_nuevo.estado)
+
+        log = LogSistema.objects.filter(
+            tipo='INACTIVIDAD_PROVEEDOR',
+            tabla_afectada='proveedor',
+            id_registro_afectado=self.prov_sin_respuesta.cuit_prov
+        ).first()
+        self.assertIsNotNone(log)
+        self.assertIn('3 mes(es)', log.detalle)
+
+    def test_configuracion_meses_inactividad_valida_y_guarda_en_api(self):
+        self.client.force_authenticate(user=self.admin)
+        url = '/api/core/configuraciones/'
+
+        # Valor inválido (0) debe retornar 400
+        resp_invalida = self.client.put(
+            url,
+            data={'mesesInactividadProveedorSinRespuesta': '0'},
+            format='json'
+        )
+        self.assertEqual(resp_invalida.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Valor válido (9) debe guardar correctamente
+        resp_valida = self.client.put(
+            url,
+            data={'mesesInactividadProveedorSinRespuesta': '9'},
+            format='json'
+        )
+        self.assertEqual(resp_valida.status_code, status.HTTP_200_OK)
+        from core_app.selectors import obtener_meses_inactividad_proveedor
+        self.assertEqual(obtener_meses_inactividad_proveedor(), 9)

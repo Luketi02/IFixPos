@@ -19,6 +19,7 @@ const MAPA_TITULOS_RUTA = [
   { patron: /^\/cliente\/dispositivos/, titulo: 'Mis Dispositivos' },
   { patron: /^\/cliente\/reparaciones\/[^/]+/, titulo: 'Seguimiento de Reparación' },
   { patron: /^\/tecnico\/dashboard|^\/tareas-tecnico/, titulo: 'Panel Técnico Operativo' },
+  { patron: /^\/tecnico\/clientes/, titulo: 'Gestión de Clientes' },
   { patron: /^\/tecnico\/reparaciones\/[^/]+/, titulo: 'Gestión Técnica de Orden' },
   { patron: /venta-presencial/, titulo: 'Punto de Venta Presencial (POS)' },
   { patron: /cobros/, titulo: 'Caja y Cobros de Mostrador' },

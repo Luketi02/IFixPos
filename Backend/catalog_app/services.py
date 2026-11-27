@@ -238,6 +238,12 @@ def registrar_producto(
         if not categoria and datos_validados.get('id_categoria'):
             from catalog_app.models import CategoriaProducto
             categoria = CategoriaProducto.objects.get(id_categoria=datos_validados['id_categoria'])
+        categorias_a_vincular = list(datos_validados.get('categorias') or [])
+        if not categorias_a_vincular and categoria:
+            categorias_a_vincular = [categoria]
+        if not categoria and categorias_a_vincular:
+            categoria = categorias_a_vincular[0]
+
         descripcion = datos_validados.get('descripcion') or ''
         precio_venta = datos_validados['precio_venta']
         apto_venta = datos_validados.get('apto_venta', False)
@@ -261,54 +267,39 @@ def registrar_producto(
         if not tipo_disp and datos_validados.get('id_tipo_dispositivo'):
             from catalog_app.models import TipoDispositivo
             tipo_disp = TipoDispositivo.objects.filter(id_tipo_dispositivo=datos_validados['id_tipo_dispositivo']).first()
-        elif not tipo_disp and modelo and getattr(modelo, 'id_tipo_dispositivo', None):
-            tipo_disp = modelo.id_tipo_dispositivo
 
         imagen_principal = str(datos_validados.get('imagen_principal') or '').strip()
         imagenes = datos_validados.get('imagenes') or []
-        if not imagen_principal and imagenes:
-            imagen_principal = str(imagenes[0] or '').strip()
 
-        # Manejo de compatibilidades expandidas
+        # Manejo de compatibilidades normalizadas (N a M)
         tipo_compatibilidad = datos_validados.get('tipo_compatibilidad')
         es_universal = bool(datos_validados.get('es_universal', False))
         ids_modelos = list(datos_validados.get('ids_modelos_compatibles') or [])
         ids_marcas = list(datos_validados.get('ids_marcas_compatibles') or [])
+        ids_tipos_disp = list(datos_validados.get('ids_tipos_dispositivo_compatibles') or [])
 
         if modelo and modelo.id_modelo not in ids_modelos:
             ids_modelos.insert(0, modelo.id_modelo)
-        elif not modelo and ids_modelos:
-            from catalog_app.models import ModeloDispositivo
-            modelo = ModeloDispositivo.objects.filter(id_modelo=ids_modelos[0]).first()
-
         if marca and marca.id_marca not in ids_marcas:
             ids_marcas.insert(0, marca.id_marca)
-        elif not marca and ids_marcas:
-            from catalog_app.models import Marca
-            marca = Marca.objects.filter(id_marca=ids_marcas[0]).first()
-
-        if not tipo_disp and modelo and getattr(modelo, 'id_tipo_dispositivo', None):
-            tipo_disp = modelo.id_tipo_dispositivo
+        if tipo_disp and tipo_disp.id_tipo_dispositivo not in ids_tipos_disp:
+            ids_tipos_disp.insert(0, tipo_disp.id_tipo_dispositivo)
 
         if not tipo_compatibilidad:
             if es_universal:
                 tipo_compatibilidad = 'UNIVERSAL'
             elif len(ids_modelos) > 1:
                 tipo_compatibilidad = 'MULTI_MODELO'
-            elif ids_modelos or modelo:
+            elif ids_modelos:
                 tipo_compatibilidad = 'MONO_MODELO'
             elif ids_marcas:
                 tipo_compatibilidad = 'MARCAS'
-            elif tipo_disp:
+            elif ids_tipos_disp:
                 tipo_compatibilidad = 'TIPO_DISPOSITIVO'
             else:
                 tipo_compatibilidad = 'UNIVERSAL'
-                es_universal = True
 
-        if tipo_compatibilidad == 'UNIVERSAL':
-            es_universal = True
-
-        # 2. Crear y guardar el Producto
+        # 2. Crear y guardar el Producto (esquema normalizado)
         producto = Producto.objects.create(
             nombre=nombre,
             descripcion=descripcion,
@@ -318,50 +309,54 @@ def registrar_producto(
             apto_reparacion=apto_reparacion,
             apto_consumible=apto_consumible,
             modulo_automatico=modulo_automatico,
-            id_categoria=categoria,
-            id_modelo=modelo,
             tipo_compatibilidad=tipo_compatibilidad,
-            es_universal=es_universal,
-            id_tipo_dispositivo=tipo_disp,
-            imagen_principal=imagen_principal or None
         )
 
-        # 2.a Guardar modelos compatibles (N a M)
-        from catalog_app.models import DetalleCompatibilidadProductoModelo, DetalleCompatibilidadProductoMarca
-        if ids_modelos:
-            from catalog_app.models import ModeloDispositivo
+        # 2.a Guardar compatibilidades en tablas intermedias según ámbito
+        from catalog_app.models import (
+            DetalleCompatibilidadProductoModelo,
+            DetalleCompatibilidadProductoMarca,
+            DetalleCompatibilidadProductoTipoDispositivo,
+            ModeloDispositivo,
+            Marca,
+            TipoDispositivo,
+        )
+        if tipo_compatibilidad in ('MONO_MODELO', 'MULTI_MODELO') and ids_modelos:
             for mod_obj in ModeloDispositivo.objects.filter(id_modelo__in=ids_modelos):
                 DetalleCompatibilidadProductoModelo.objects.get_or_create(
                     id_producto=producto,
                     id_modelo=mod_obj
                 )
-
-        # 2.b Guardar marcas compatibles (N a M)
-        if ids_marcas:
-            from catalog_app.models import Marca
+        elif tipo_compatibilidad == 'MARCAS' and ids_marcas:
             for mar_obj in Marca.objects.filter(id_marca__in=ids_marcas):
                 DetalleCompatibilidadProductoMarca.objects.get_or_create(
                     id_producto=producto,
                     id_marca=mar_obj
                 )
+        elif tipo_compatibilidad == 'TIPO_DISPOSITIVO' and ids_tipos_disp:
+            for tipo_obj in TipoDispositivo.objects.filter(id_tipo_dispositivo__in=ids_tipos_disp):
+                DetalleCompatibilidadProductoTipoDispositivo.objects.get_or_create(
+                    id_producto=producto,
+                    id_tipo_dispositivo=tipo_obj
+                )
 
         # 2.b Guardar relaciones en DetalleCategoriaProducto (N a M)
         from catalog_app.models import DetalleCategoriaProducto
-        categorias_a_vincular = datos_validados.get('categorias')
-        if not categorias_a_vincular and categoria:
-            categorias_a_vincular = [categoria]
-
-        for cat_obj in (categorias_a_vincular or []):
+        for cat_obj in categorias_a_vincular:
             DetalleCategoriaProducto.objects.get_or_create(
                 id_producto=producto,
                 id_categoria=cat_obj
             )
 
-        # 2.c Guardar galería de imágenes complementarias
+        # 2.c Guardar galería de imágenes (orden = 0 es la imagen principal)
         from catalog_app.models import ImagenProducto
-        urls_galeria = [str(u).strip() for u in imagenes if str(u).strip()]
-        if imagen_principal and imagen_principal not in urls_galeria:
-            urls_galeria.insert(0, imagen_principal)
+        urls_galeria = []
+        if imagen_principal:
+            urls_galeria.append(imagen_principal)
+        for u in imagenes:
+            url_limpia = str(u or '').strip()
+            if url_limpia and url_limpia not in urls_galeria:
+                urls_galeria.append(url_limpia)
 
         for idx, url_img in enumerate(urls_galeria):
             ImagenProducto.objects.create(
@@ -389,12 +384,13 @@ def registrar_producto(
 
         # 5. Generar auditoría inmutable en LogSistema
         email_admin = getattr(usuario_admin, 'email', str(usuario_admin))
+        cat_nombre_str = categoria.nombre if categoria else 'Sin categoría'
         LogSistema.objects.create(
             fecha_hora=timezone.now(),
             accion="Registrar Producto (CU-12)",
             detalle=(
                 f"Alta del producto '{producto.nombre}' (ID: {producto.id_producto}) por {email_admin}. "
-                f"Categoría: {categoria.nombre}, Precio: ${precio_venta}, Stock Inicial: {stock_inicial}, "
+                f"Categoría: {cat_nombre_str}, Precio: ${precio_venta}, Stock Inicial: {stock_inicial}, "
                 f"Stock Mínimo: {stock_minimo}."
             )[:1000],
             tipo="AUDITORIA_CATALOGO",
@@ -405,7 +401,7 @@ def registrar_producto(
         )
 
         # Propiedades auxiliares para formateo de salida
-        producto.categoria_nombre = categoria.nombre
+        producto.categoria_nombre = cat_nombre_str
         producto.stock_inicial = stock_inicial
         producto.stock_minimo = stock_minimo
 
@@ -448,8 +444,6 @@ def modificar_producto(
     marca = datos_validados.get('marca')
     modelo = datos_validados.get('modelo')
     tipo_disp = datos_validados.get('tipo_dispositivo')
-    if not tipo_disp and modelo and modelo.id_tipo_dispositivo:
-        tipo_disp = modelo.id_tipo_dispositivo
 
     producto.nombre = datos_validados['nombre'].strip()
     producto.descripcion = (datos_validados.get('descripcion') or '').strip()
@@ -461,78 +455,78 @@ def modificar_producto(
     producto.apto_consumible = bool(datos_validados.get('apto_consumible', False))
     producto.modulo_automatico = bool(datos_validados.get('modulo_automatico', False))
 
-    if categoria:
-        producto.id_categoria = categoria
-
-    # Compatibilidad expandida
+    # Compatibilidad normalizada (N a M)
     tipo_comp = datos_validados.get('tipo_compatibilidad')
     es_universal = bool(datos_validados.get('es_universal', False))
     ids_modelos = list(datos_validados.get('ids_modelos_compatibles') or [])
     ids_marcas = list(datos_validados.get('ids_marcas_compatibles') or [])
+    ids_tipos_disp = list(datos_validados.get('ids_tipos_dispositivo_compatibles') or [])
 
     if modelo and modelo.id_modelo not in ids_modelos:
         ids_modelos.insert(0, modelo.id_modelo)
-    elif not modelo and ids_modelos:
-        from catalog_app.models import ModeloDispositivo
-        modelo = ModeloDispositivo.objects.filter(id_modelo=ids_modelos[0]).first()
-
     if marca and marca.id_marca not in ids_marcas:
         ids_marcas.insert(0, marca.id_marca)
-    elif not marca and ids_marcas:
-        from catalog_app.models import Marca
-        marca = Marca.objects.filter(id_marca=ids_marcas[0]).first()
-
-    if not tipo_disp and modelo and getattr(modelo, 'id_tipo_dispositivo', None):
-        tipo_disp = modelo.id_tipo_dispositivo
+    if tipo_disp and tipo_disp.id_tipo_dispositivo not in ids_tipos_disp:
+        ids_tipos_disp.insert(0, tipo_disp.id_tipo_dispositivo)
 
     if not tipo_comp:
         if es_universal:
             tipo_comp = 'UNIVERSAL'
         elif len(ids_modelos) > 1:
             tipo_comp = 'MULTI_MODELO'
-        elif ids_modelos or modelo:
+        elif ids_modelos:
             tipo_comp = 'MONO_MODELO'
         elif ids_marcas:
             tipo_comp = 'MARCAS'
-        elif tipo_disp:
+        elif ids_tipos_disp:
             tipo_comp = 'TIPO_DISPOSITIVO'
         else:
             tipo_comp = 'UNIVERSAL'
-            es_universal = True
-
-    if tipo_comp == 'UNIVERSAL':
-        es_universal = True
 
     producto.tipo_compatibilidad = tipo_comp
-    producto.es_universal = es_universal
-    producto.id_tipo_dispositivo = tipo_disp
-    producto.id_modelo = modelo
+    producto.save()
 
-    # Sincronizar modelos compatibles
-    from catalog_app.models import DetalleCompatibilidadProductoModelo, DetalleCompatibilidadProductoMarca
-    if 'ids_modelos_compatibles' in datos_validados or ids_modelos:
-        DetalleCompatibilidadProductoModelo.objects.filter(id_producto=producto).exclude(id_modelo__id_modelo__in=ids_modelos).delete()
-        from catalog_app.models import ModeloDispositivo
+    # Sincronizar tablas intermedias de compatibilidad según el ámbito vigente
+    from catalog_app.models import (
+        DetalleCompatibilidadProductoModelo,
+        DetalleCompatibilidadProductoMarca,
+        DetalleCompatibilidadProductoTipoDispositivo,
+        ModeloDispositivo,
+        Marca,
+        TipoDispositivo,
+    )
+    if tipo_comp in ('MONO_MODELO', 'MULTI_MODELO'):
+        DetalleCompatibilidadProductoModelo.objects.filter(id_producto=producto).exclude(
+            id_modelo__id_modelo__in=ids_modelos
+        ).delete()
         for mod_obj in ModeloDispositivo.objects.filter(id_modelo__in=ids_modelos):
             DetalleCompatibilidadProductoModelo.objects.get_or_create(id_producto=producto, id_modelo=mod_obj)
-
-    # Sincronizar marcas compatibles
-    if 'ids_marcas_compatibles' in datos_validados or ids_marcas:
-        DetalleCompatibilidadProductoMarca.objects.filter(id_producto=producto).exclude(id_marca__id_marca__in=ids_marcas).delete()
-        from catalog_app.models import Marca
+        DetalleCompatibilidadProductoMarca.objects.filter(id_producto=producto).delete()
+        DetalleCompatibilidadProductoTipoDispositivo.objects.filter(id_producto=producto).delete()
+    elif tipo_comp == 'MARCAS':
+        DetalleCompatibilidadProductoMarca.objects.filter(id_producto=producto).exclude(
+            id_marca__id_marca__in=ids_marcas
+        ).delete()
         for mar_obj in Marca.objects.filter(id_marca__in=ids_marcas):
             DetalleCompatibilidadProductoMarca.objects.get_or_create(id_producto=producto, id_marca=mar_obj)
-
-    # Portada e Imágenes
-    imagen_principal = (datos_validados.get('imagen_principal') or '').strip()
-    imagenes = datos_validados.get('imagenes') or []
-    urls_galeria = [str(u).strip() for u in imagenes if str(u).strip()]
-
-    if not imagen_principal and urls_galeria:
-        imagen_principal = urls_galeria[0]
-    producto.imagen_principal = imagen_principal or None
-
-    producto.save()
+        DetalleCompatibilidadProductoModelo.objects.filter(id_producto=producto).delete()
+        DetalleCompatibilidadProductoTipoDispositivo.objects.filter(id_producto=producto).delete()
+    elif tipo_comp == 'TIPO_DISPOSITIVO':
+        DetalleCompatibilidadProductoTipoDispositivo.objects.filter(id_producto=producto).exclude(
+            id_tipo_dispositivo__id_tipo_dispositivo__in=ids_tipos_disp
+        ).delete()
+        for tipo_obj in TipoDispositivo.objects.filter(id_tipo_dispositivo__in=ids_tipos_disp):
+            DetalleCompatibilidadProductoTipoDispositivo.objects.get_or_create(
+                id_producto=producto,
+                id_tipo_dispositivo=tipo_obj
+            )
+        DetalleCompatibilidadProductoModelo.objects.filter(id_producto=producto).delete()
+        DetalleCompatibilidadProductoMarca.objects.filter(id_producto=producto).delete()
+    else:
+        # UNIVERSAL: limpiar compatibilidades específicas
+        DetalleCompatibilidadProductoModelo.objects.filter(id_producto=producto).delete()
+        DetalleCompatibilidadProductoMarca.objects.filter(id_producto=producto).delete()
+        DetalleCompatibilidadProductoTipoDispositivo.objects.filter(id_producto=producto).delete()
 
     # 3.b Sincronizar categorías en DetalleCategoriaProducto (N a M)
     categorias_a_vincular = datos_validados.get('categorias')
@@ -548,10 +542,17 @@ def modificar_producto(
                 id_categoria=cat_obj
             )
 
-    # 4. Actualizar galería en ImagenProducto si se especificaron imágenes o portada
-    if 'imagenes' in datos_validados or imagen_principal:
-        if imagen_principal and imagen_principal not in urls_galeria:
-            urls_galeria.insert(0, imagen_principal)
+    # 4. Actualizar galería en ImagenProducto (orden = 0 es la imagen principal)
+    imagen_principal = (datos_validados.get('imagen_principal') or '').strip()
+    imagenes = datos_validados.get('imagenes') or []
+    if 'imagenes' in datos_validados or 'imagen_principal' in datos_validados:
+        urls_galeria = []
+        if imagen_principal:
+            urls_galeria.append(imagen_principal)
+        for u in imagenes:
+            url_limpia = str(u or '').strip()
+            if url_limpia and url_limpia not in urls_galeria:
+                urls_galeria.append(url_limpia)
 
         ImagenProducto.objects.filter(id_producto=producto).delete()
         for idx, url_img in enumerate(urls_galeria):
@@ -576,12 +577,18 @@ def modificar_producto(
 
     # 6. Auditoría inmutable en LogSistema
     email_admin = getattr(usuario_admin, 'email', str(usuario_admin))
+    if categoria:
+        cat_nombre_log = categoria.nombre
+    else:
+        primer_det_cat = producto.categorias_detalle.select_related('id_categoria').first()
+        cat_nombre_log = primer_det_cat.id_categoria.nombre if primer_det_cat else 'Sin categoría'
+
     LogSistema.objects.create(
         fecha_hora=timezone.now(),
         accion="Modificar Producto (CU-68)",
         detalle=(
             f"Modificación del producto '{producto.nombre}' (ID: {producto.id_producto}) por {email_admin}. "
-            f"Categoría: {categoria.nombre if categoria else producto.id_categoria.nombre}, "
+            f"Categoría: {cat_nombre_log}, "
             f"Precio: ${producto.precio_venta}, Stock Mínimo: {stock_minimo}."
         )[:1000],
         tipo="AUDITORIA_CATALOGO",
@@ -764,8 +771,7 @@ def crear_producto_desde_compra_directa(
         apto_venta=True,
         apto_reparacion=True,
         apto_consumible=True,
-        modulo_automatico=False,
-        id_categoria=categoria
+        modulo_automatico=False
     )
 
     DetalleCategoriaProducto.objects.get_or_create(

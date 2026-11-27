@@ -22,16 +22,13 @@ export default function ProductCompatibilitySection({
   const modoActual = formData.tipo_compatibilidad || 'MONO_MODELO';
 
   const cambiarModo = (nuevoModo) => {
-    setFormData((prev) => {
-      const esUniv = nuevoModo === 'UNIVERSAL';
-      return {
-        ...prev,
-        tipo_compatibilidad: nuevoModo,
-        es_universal: esUniv,
-        // Si pasa a universal, limpiamos referencias específicas
-        id_modelo: nuevoModo === 'MONO_MODELO' ? prev.id_modelo : (prev.ids_modelos_compatibles?.[0] || prev.id_modelo || '')
-      };
-    });
+    setFormData((prev) => ({
+      ...prev,
+      tipo_compatibilidad: nuevoModo,
+      ids_modelos_compatibles: nuevoModo === 'MONO_MODELO'
+        ? (prev.ids_modelos_compatibles?.length ? [String(prev.ids_modelos_compatibles[0])] : [])
+        : (prev.ids_modelos_compatibles || [])
+    }));
   };
 
   // Manejo de modelos múltiples (chips)
@@ -41,25 +38,19 @@ export default function ProductCompatibilitySection({
     setFormData((prev) => {
       const actuales = (prev.ids_modelos_compatibles || []).map(String);
       if (actuales.includes(strId)) return prev;
-      const nuevos = [...actuales, strId];
       return {
         ...prev,
-        ids_modelos_compatibles: nuevos,
-        id_modelo: prev.id_modelo || strId
+        ids_modelos_compatibles: [...actuales, strId]
       };
     });
   };
 
   const removerModeloCompatible = (idModelo) => {
     const strId = String(idModelo);
-    setFormData((prev) => {
-      const nuevos = (prev.ids_modelos_compatibles || []).map(String).filter((id) => id !== strId);
-      return {
-        ...prev,
-        ids_modelos_compatibles: nuevos,
-        id_modelo: prev.id_modelo === strId ? (nuevos[0] || '') : prev.id_modelo
-      };
-    });
+    setFormData((prev) => ({
+      ...prev,
+      ids_modelos_compatibles: (prev.ids_modelos_compatibles || []).map(String).filter((id) => id !== strId)
+    }));
   };
 
   // Manejo de marcas múltiples (chips)
@@ -69,10 +60,9 @@ export default function ProductCompatibilitySection({
     setFormData((prev) => {
       const actuales = (prev.ids_marcas_compatibles || []).map(String);
       if (actuales.includes(strId)) return prev;
-      const nuevos = [...actuales, strId];
       return {
         ...prev,
-        ids_marcas_compatibles: nuevos,
+        ids_marcas_compatibles: [...actuales, strId],
         id_marca: prev.id_marca || strId
       };
     });
@@ -89,6 +79,32 @@ export default function ProductCompatibilitySection({
       };
     });
   };
+
+  // Manejo de tipos de dispositivo múltiples (chips)
+  const agregarTipoDispositivoCompatible = (idTipo) => {
+    if (!idTipo) return;
+    const strId = String(idTipo);
+    setFormData((prev) => {
+      const actuales = (prev.ids_tipos_dispositivo_compatibles || []).map(String);
+      if (actuales.includes(strId)) return prev;
+      return {
+        ...prev,
+        ids_tipos_dispositivo_compatibles: [...actuales, strId]
+      };
+    });
+  };
+
+  const removerTipoDispositivoCompatible = (idTipo) => {
+    const strId = String(idTipo);
+    setFormData((prev) => ({
+      ...prev,
+      ids_tipos_dispositivo_compatibles: (prev.ids_tipos_dispositivo_compatibles || []).map(String).filter((id) => id !== strId)
+    }));
+  };
+
+  const modeloUnicoActual = (formData.ids_modelos_compatibles && formData.ids_modelos_compatibles[0])
+    ? String(formData.ids_modelos_compatibles[0])
+    : '';
 
   return (
     <div className="sm:col-span-2 space-y-3 p-4 rounded-2xl bg-slate-900/60 border border-slate-700/70 shadow-inner">
@@ -176,7 +192,7 @@ export default function ProductCompatibilitySection({
                   abrirModalNuevaMarca();
                   return;
                 }
-                setFormData((prev) => ({ ...prev, id_marca: val, id_modelo: '' }));
+                setFormData((prev) => ({ ...prev, id_marca: val, ids_modelos_compatibles: [] }));
               }}
               className="w-full px-3 py-2 rounded-xl bg-[#0F172A] border border-slate-700 text-slate-100 text-xs focus:ring-2 focus:ring-[#8B5CF6] cursor-pointer"
             >
@@ -211,14 +227,17 @@ export default function ProductCompatibilitySection({
             <select
               id="id-modelo-mono"
               name="id_modelo"
-              value={formData.id_modelo || ''}
+              value={modeloUnicoActual}
               onChange={(e) => {
                 const val = e.target.value;
                 if (val === '__crear_nuevo__' && abrirModalNuevoModelo) {
                   abrirModalNuevoModelo();
                   return;
                 }
-                setFormData((prev) => ({ ...prev, id_modelo: val }));
+                setFormData((prev) => ({
+                  ...prev,
+                  ids_modelos_compatibles: val ? [String(val)] : []
+                }));
               }}
               disabled={!formData.id_marca || cargandoModelos}
               className="w-full px-3 py-2 rounded-xl bg-[#0F172A] border border-slate-700 text-slate-100 text-xs focus:ring-2 focus:ring-[#8B5CF6] cursor-pointer disabled:opacity-50"
@@ -233,7 +252,7 @@ export default function ProductCompatibilitySection({
               ))}
             </select>
           </div>
-          {!formData.id_modelo && (
+          {!modeloUnicoActual && (
             <div className="sm:col-span-2 px-3 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-300 text-[11px] flex items-center gap-1.5">
               <span>⚠️</span>
               <span>Requerido para Modo Único: Seleccione una marca y el modelo comercial correspondiente.</span>
@@ -412,35 +431,70 @@ export default function ProductCompatibilitySection({
       )}
 
       {/* =================================================================== */}
-      {/* 5. MODO TIPO_DISPOSITIVO (Por Formato)                             */}
+      {/* 5. MODO TIPO_DISPOSITIVO (Por Formato N a M)                       */}
       {/* =================================================================== */}
       {modoActual === 'TIPO_DISPOSITIVO' && (
-        <div className="space-y-2 pt-1">
-          <label htmlFor="id-tipo-disp-modo" className="text-xs font-semibold text-slate-300">
-            Formato / Tipo de Dispositivo Compatible
-          </label>
-          <select
-            id="id-tipo-disp-modo"
-            name="id_tipo_dispositivo"
-            value={formData.id_tipo_dispositivo || ''}
-            onChange={(e) => setFormData((prev) => ({ ...prev, id_tipo_dispositivo: e.target.value }))}
-            className="w-full px-3 py-2 rounded-xl bg-[#0F172A] border border-slate-700 text-slate-100 text-xs focus:ring-2 focus:ring-[#8B5CF6] cursor-pointer"
-          >
-            <option value="">Seleccione formato de dispositivo...</option>
-            {tiposDispositivo.map((t) => (
-              <option key={t.id_tipo_dispositivo} value={t.id_tipo_dispositivo}>
-                {t.nombre}
-              </option>
-            ))}
-          </select>
-          {!formData.id_tipo_dispositivo && (
-            <p className="text-[11px] text-amber-400 flex items-center gap-1.5 font-medium">
-              <span>⚠️</span>
-              <span>Requerido: Debe seleccionar un formato o tipo de dispositivo compatible.</span>
-            </p>
-          )}
+        <div className="space-y-3 pt-1">
+          <div className="space-y-1.5">
+            <label htmlFor="id-tipo-disp-modo" className="text-xs font-semibold text-slate-300">
+              Añadir Formatos / Tipos de Dispositivo Compatibles
+            </label>
+            <select
+              id="id-tipo-disp-modo"
+              onChange={(e) => {
+                agregarTipoDispositivoCompatible(e.target.value);
+                e.target.value = '';
+              }}
+              className="w-full px-3 py-2 rounded-xl bg-[#0F172A] border border-slate-700 text-slate-100 text-xs focus:ring-2 focus:ring-[#8B5CF6] cursor-pointer"
+            >
+              <option value="">+ Seleccione formato de dispositivo para agregar...</option>
+              {tiposDispositivo
+                .filter((t) => !(formData.ids_tipos_dispositivo_compatibles || []).map(String).includes(String(t.id_tipo_dispositivo)))
+                .map((t) => (
+                  <option key={t.id_tipo_dispositivo} value={t.id_tipo_dispositivo}>
+                    {t.nombre}
+                  </option>
+                ))}
+            </select>
+          </div>
+
+          <div className="p-3 rounded-xl bg-slate-950/60 border border-slate-800 space-y-2">
+            <span className="text-[11px] font-mono uppercase text-slate-400 block font-semibold">
+              Formatos compatibles asignados ({formData.ids_tipos_dispositivo_compatibles?.length || 0}):
+            </span>
+            {(!formData.ids_tipos_dispositivo_compatibles || formData.ids_tipos_dispositivo_compatibles.length === 0) ? (
+              <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs flex items-center gap-2">
+                <span>⚠️</span>
+                <span>Aún no has agregado formatos. Añade al menos un tipo de dispositivo compatible.</span>
+              </div>
+            ) : (
+              <div className="flex flex-wrap gap-1.5">
+                {formData.ids_tipos_dispositivo_compatibles.map((idTipo) => {
+                  const tipoObj = tiposDispositivo.find((t) => String(t.id_tipo_dispositivo) === String(idTipo));
+                  const nombre = tipoObj ? tipoObj.nombre : `Formato #${idTipo}`;
+                  return (
+                    <span
+                      key={idTipo}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs bg-amber-500/15 text-amber-200 border border-amber-500/30 font-medium"
+                    >
+                      <span>💻 {nombre}</span>
+                      <button
+                        type="button"
+                        onClick={() => removerTipoDispositivoCompatible(idTipo)}
+                        className="text-amber-400 hover:text-rose-400 transition-colors cursor-pointer text-xs ml-0.5"
+                        title="Quitar formato"
+                      >
+                        ✕
+                      </button>
+                    </span>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
           <p className="text-[11px] text-slate-400 italic">
-            El producto será sugerido para cualquier dispositivo del formato seleccionado (ej. cualquier Celular o cualquier Notebook), sin importar la marca.
+            El producto será sugerido para cualquier dispositivo de los formatos seleccionados (ej. Celulares y Tablets), sin importar la marca.
           </p>
         </div>
       )}

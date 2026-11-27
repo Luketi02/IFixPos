@@ -52,3 +52,9 @@ class Command(BaseCommand):
                 for c in canceladas:
                     self.stdout.write(f"    - Orden #{c['id_orden']} -> {c['proveedor']} ({c['motivo']})")
 
+            desactivados = resultado.get('proveedores_desactivados_por_inactividad', [])
+            if desactivados:
+                self.stdout.write(self.style.WARNING(f"  * Proveedores inactivados por falta de respuesta: {len(desactivados)}"))
+                for p in desactivados:
+                    self.stdout.write(f"    - {p['nombre_proveedor']} (CUIT {p['cuit_prov']}) - sin respuesta en {p['meses_sin_respuesta']} mes(es)")
+

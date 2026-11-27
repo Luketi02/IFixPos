@@ -91,15 +91,16 @@ export const normalizarUrlImagen = (url) => {
 };
 
 export const obtenerImagenProducto = (producto) => {
-  if (producto?.imagen_principal && typeof producto.imagen_principal === 'string' && producto.imagen_principal.trim()) {
-    return normalizarUrlImagen(producto.imagen_principal);
-  }
   if (Array.isArray(producto?.imagenes) && producto.imagenes.length > 0 && typeof producto.imagenes[0] === 'string' && producto.imagenes[0].trim()) {
     return normalizarUrlImagen(producto.imagenes[0]);
   }
 
   const nombre = (producto?.nombre || '').toLowerCase();
-  const cat = (producto?.categoria_nombre || '').toLowerCase();
+  const cat = (
+    Array.isArray(producto?.categorias) && producto.categorias.length > 0
+      ? producto.categorias.map((c) => c?.nombre || '').join(' ')
+      : (producto?.categoria || '')
+  ).toLowerCase();
 
   if (nombre.includes('pantalla') || nombre.includes('display') || nombre.includes('oled') || cat.includes('pantalla') || cat.includes('display')) {
     return 'https://images.unsplash.com/photo-1591799264318-7e6ef8ddb7ea?auto=format&fit=crop&w=600&q=80';
@@ -126,9 +127,6 @@ export const obtenerGaleriaImagenes = (producto) => {
       .filter((img) => typeof img === 'string' && img.trim())
       .map((img) => normalizarUrlImagen(img));
     if (validas.length > 0) return validas;
-  }
-  if (producto?.imagen_principal && typeof producto.imagen_principal === 'string' && producto.imagen_principal.trim()) {
-    return [normalizarUrlImagen(producto.imagen_principal)];
   }
   return [obtenerImagenProducto(producto)];
 };

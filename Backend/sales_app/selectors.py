@@ -717,7 +717,8 @@ def filtrar_beneficios_otorgados(
         'id_usuario__perfilusuario',
         'id_usuario__id_rol',
         'id_producto',
-        'id_producto__id_categoria'
+    ).prefetch_related(
+        'id_producto__categorias_detalle__id_categoria'
     ).order_by('-fecha', '-id_beneficio')
 
     id_usuario = filtros.get('id_usuario')
@@ -869,7 +870,8 @@ def obtener_historial_beneficios(*, filtros: Optional[dict] = None) -> QuerySet:
         'id_usuario__perfilusuario',
         'id_usuario__id_rol',
         'id_producto',
-        'id_producto__id_categoria'
+    ).prefetch_related(
+        'id_producto__categorias_detalle__id_categoria'
     ).order_by('-fecha', '-id_beneficio')
 
     id_cliente = filtros.get('id_cliente') or filtros.get('id_usuario')
@@ -899,7 +901,8 @@ def obtener_beneficio_para_auditoria(id_beneficio: int) -> Any:
         'id_usuario__perfilusuario',
         'id_usuario__id_rol',
         'id_producto',
-        'id_producto__id_categoria'
+    ).prefetch_related(
+        'id_producto__categorias_detalle__id_categoria'
     ).filter(id_beneficio=id_beneficio).first()
 
     if not beneficio:
@@ -1345,8 +1348,9 @@ def obtener_beneficios_activos_cliente(id_usuario: int) -> list:
 
     beneficios = Beneficio.objects.select_related(
         'id_producto',
-        'id_producto__id_categoria',
-        'id_producto__id_modelo'
+    ).prefetch_related(
+        'id_producto__categorias_detalle__id_categoria',
+        'id_producto__modelos_compatibles',
     ).filter(
         id_usuario_id=id_usuario
     ).order_by('-fecha', '-id_beneficio')
@@ -1374,8 +1378,9 @@ def obtener_historial_beneficios_cliente(id_usuario: int):
 
     return Beneficio.objects.select_related(
         'id_producto',
-        'id_producto__id_categoria',
-        'id_producto__id_modelo'
+    ).prefetch_related(
+        'id_producto__categorias_detalle__id_categoria',
+        'id_producto__modelos_compatibles',
     ).filter(
         id_usuario_id=id_usuario
     ).order_by('-fecha', '-id_beneficio')
@@ -1515,7 +1520,7 @@ def obtener_reporte_inspeccion_ventas_y_arqueo(
         )
         .prefetch_related(
             'detalleventa_set__id_producto',
-            'detalleventa_set__id_producto__id_categoria',
+            'detalleventa_set__id_producto__categorias_detalle__id_categoria',
             'pago_set__medio_pago',
             'reparacion_set'
         )
@@ -1644,10 +1649,12 @@ def obtener_reporte_inspeccion_ventas_y_arqueo(
             prod = d.id_producto
             cant_d = int(d.cantidad or 1)
             total_unidades += cant_d
+            cats_prod = list(prod.categorias_detalle.all()) if prod else []
+            cat_nombre = cats_prod[0].id_categoria.nombre if cats_prod and cats_prod[0].id_categoria else 'General'
             productos_lista.append({
                 'id_producto': d.id_producto_id,
                 'nombre_producto': prod.nombre if prod else f'Producto #{d.id_producto_id}',
-                'categoria': (prod.id_categoria.nombre if prod and prod.id_categoria else 'General'),
+                'categoria': cat_nombre,
                 'cantidad': cant_d,
                 'precio_unitario': float(d.precio_unitario or 0),
                 'subtotal': float(d.subtotal or 0)

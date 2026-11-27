@@ -71,6 +71,8 @@ class InventoryAppCU35TestCase(TestCase):
             estado=True
         )
 
+        from catalog_app.models import DetalleCategoriaProducto
+
         # Productos
         self.prod_pantalla_oled = Producto.objects.create(
             nombre='Módulo OLED iPhone 13',
@@ -80,9 +82,9 @@ class InventoryAppCU35TestCase(TestCase):
             apto_venta=True,
             apto_reparacion=True,
             apto_consumible=False,
-            modulo_automatico=True,
-            id_categoria=self.cat_pantallas
+            modulo_automatico=True
         )
+        DetalleCategoriaProducto.objects.create(id_producto=self.prod_pantalla_oled, id_categoria=self.cat_pantallas)
         self.prod_bateria_samsung = Producto.objects.create(
             nombre='Batería Samsung S22',
             descripcion='Batería 3700mAh',
@@ -91,9 +93,9 @@ class InventoryAppCU35TestCase(TestCase):
             apto_venta=False,
             apto_reparacion=True,
             apto_consumible=True,
-            modulo_automatico=True,
-            id_categoria=self.cat_baterias
+            modulo_automatico=True
         )
+        DetalleCategoriaProducto.objects.create(id_producto=self.prod_bateria_samsung, id_categoria=self.cat_baterias)
         self.prod_funda = Producto.objects.create(
             nombre='Funda Silicona Universal',
             descripcion='Accesorios',
@@ -102,9 +104,9 @@ class InventoryAppCU35TestCase(TestCase):
             apto_venta=True,
             apto_reparacion=False,
             apto_consumible=False,
-            modulo_automatico=False,
-            id_categoria=self.cat_pantallas
+            modulo_automatico=False
         )
+        DetalleCategoriaProducto.objects.create(id_producto=self.prod_funda, id_categoria=self.cat_pantallas)
 
         # Stock y Movimientos
         # 1. prod_pantalla_oled: stock_minimo=5. Ingreso 10, Egreso 2 -> Actual = 8 (NORMAL)
@@ -294,6 +296,8 @@ class InventoryCU13TestCase(TestCase):
             estado=True
         )
 
+        from catalog_app.models import DetalleCategoriaProducto
+
         self.producto = Producto.objects.create(
             nombre='Display Moto G52 OLED',
             descripcion='Módulo original',
@@ -302,9 +306,9 @@ class InventoryCU13TestCase(TestCase):
             apto_venta=True,
             apto_reparacion=True,
             apto_consumible=False,
-            modulo_automatico=False,
-            id_categoria=self.categoria
+            modulo_automatico=False
         )
+        DetalleCategoriaProducto.objects.create(id_producto=self.producto, id_categoria=self.categoria)
 
         self.stock = Stock.objects.create(
             id_producto=self.producto,
@@ -437,8 +441,7 @@ class InventoryCU13TestCase(TestCase):
 
     def test_filtrar_stock_por_tipo_compatibilidad(self):
         from catalog_app.models import Producto
-        # Asignar modo a self.producto
-        self.producto.es_universal = True
+        # Asignar modo universal normalizado a self.producto
         self.producto.tipo_compatibilidad = 'UNIVERSAL'
         self.producto.save()
 
@@ -451,6 +454,34 @@ class InventoryCU13TestCase(TestCase):
         # Cada elemento debe incluir tipo_compatibilidad y modelos_compatibles
         prod_data = next(p for p in res.data if p['id_producto'] == self.producto.id_producto)
         self.assertEqual(prod_data['tipo_compatibilidad'], 'UNIVERSAL')
-        self.assertTrue(prod_data['es_universal'])
+        self.assertEqual(prod_data['tipo_compatibilidad'], 'UNIVERSAL')
         self.assertIn('modelos_compatibles', prod_data)
         self.assertIn('marcas_compatibles', prod_data)
+
+    def test_actualizar_stock_egreso_invalido_mantiene_atomicidad_sin_movimientos_huerfanos(self):
+        """
+        Verifica que un fallo de validación en actualizar_stock_manual no persiste
+        registros huérfanos en MovimientoStock ni en LogSistema (@transaction.atomic).
+        """
+        from inventory_app.models import MovimientoStock
+        from inventory_app.services import actualizar_stock_manual
+        from core_app.models import LogSistema
+        from django.core.exceptions import ValidationError
+
+        movimientos_antes = MovimientoStock.objects.count()
+        logs_antes = LogSistema.objects.count()
+
+        with self.assertRaises(ValidationError):
+            actualizar_stock_manual(
+                usuario_admin=self.admin,
+                datos_validados={
+                    'id_producto': self.producto.id_producto,
+                    'tipo_operacion': 'EGRESO',
+                    'cantidad': 500,
+                    'motivo': 'Prueba de rollback atómico',
+                    'usado_taller': False,
+                },
+            )
+
+        self.assertEqual(MovimientoStock.objects.count(), movimientos_antes)
+        self.assertEqual(LogSistema.objects.count(), logs_antes)

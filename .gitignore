@@ -25,3 +25,5 @@ Frontend/Documentación/*
 .vscode/
 .idea/
 /Documentacion/
+/Tests_E2E/
+/Tests_Rendimiento/

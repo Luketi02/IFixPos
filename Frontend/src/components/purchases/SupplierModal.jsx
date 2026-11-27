@@ -91,7 +91,7 @@ export default function SupplierModal({
         setBarrio('');
         setPiso('');
         setDpto('');
-        setPaisId(paises[0]?.id_pais ? String(paises[0].id_pais) : '');
+        setPaisId('');
         setProvinciaId('');
         setCiudadId('');
       }
@@ -109,12 +109,20 @@ export default function SupplierModal({
       setBarrio('');
       setPiso('');
       setDpto('');
-      const defaultPais = paises[0]?.id_pais ? String(paises[0].id_pais) : '';
-      setPaisId(defaultPais);
+      setPaisId('');
       setProvinciaId('');
       setCiudadId('');
     }
-  }, [isOpen, proveedor, nombreSugerido, paises]);
+  }, [isOpen, proveedor, nombreSugerido]);
+
+  // Preseleccionar primer país disponible al cargar catálogo geográfico sin borrar campos del formulario
+  useEffect(() => {
+    if (!isOpen || !Array.isArray(paises) || paises.length === 0) return;
+    setPaisId((actual) => {
+      if (actual) return actual;
+      return paises[0]?.id_pais ? String(paises[0].id_pais) : '';
+    });
+  }, [isOpen, paises]);
 
   // Cargar provincias cuando cambia paisId
   useEffect(() => {

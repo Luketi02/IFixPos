@@ -82,14 +82,6 @@ class Producto(models.Model):
     modulo_automatico = models.BooleanField(
         help_text='Habilita órdenes de compra automáticas para reabastecer.'
     )
-    id_categoria = models.ForeignKey(
-        CategoriaProducto,
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        db_column='id_categoria',
-        help_text='Identificador único de la categoría de producto principal.'
-    )
     categorias = models.ManyToManyField(
         CategoriaProducto,
         through='DetalleCategoriaProducto',
@@ -97,39 +89,18 @@ class Producto(models.Model):
         blank=True,
         help_text='Categorías asociadas al producto.'
     )
-    id_modelo = models.ForeignKey(
-        'ModeloDispositivo',
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        db_column='id_modelo',
-        help_text='Identificador único del modelo comercial principal de referencia si aplica.'
-    )
     tipo_compatibilidad = models.CharField(
         max_length=20,
         choices=TipoCompatibilidadProducto.choices,
         default=TipoCompatibilidadProducto.MONO_MODELO,
         help_text='Ámbito de compatibilidad del producto (específico, multimodelo, marcas, formato o universal).'
     )
-    es_universal = models.BooleanField(
-        default=False,
-        help_text='Habilita compatibilidad universal con cualquier dispositivo sin importar marca o modelo.'
-    )
-    id_tipo_dispositivo = models.ForeignKey(
-        'TipoDispositivo',
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        db_column='id_tipo_dispositivo',
-        related_name='productos_directos',
-        help_text='Tipo de dispositivo principal si la compatibilidad es genérica por formato.'
-    )
     modelos_compatibles = models.ManyToManyField(
         'ModeloDispositivo',
         through='DetalleCompatibilidadProductoModelo',
         related_name='productos_compatibles',
         blank=True,
-        help_text='Modelos compatibles adicionales o multi-modelo.'
+        help_text='Modelos compatibles con el producto.'
     )
     marcas_compatibles = models.ManyToManyField(
         'Marca',
@@ -138,48 +109,51 @@ class Producto(models.Model):
         blank=True,
         help_text='Marcas compatibles completas.'
     )
-    imagen_principal = models.CharField(
-        max_length=500,
-        null=True,
+    tipos_dispositivo_compatibles = models.ManyToManyField(
+        'TipoDispositivo',
+        through='DetalleCompatibilidadProductoTipoDispositivo',
+        related_name='productos_compatibles',
         blank=True,
-        help_text='URL de la imagen representativa principal del producto.'
+        help_text='Tipos de dispositivo compatibles cuando el producto aplica por formato.'
     )
 
     @property
+    def es_universal(self) -> bool:
+        """Indica si el producto tiene compatibilidad universal."""
+        return self.tipo_compatibilidad == TipoCompatibilidadProducto.UNIVERSAL
+
+    @property
     def id_marca(self):
-        """Retorna la Marca asociada a través del ModeloDispositivo o la primera marca compatible."""
-        if self.id_modelo_id and self.id_modelo:
-            return self.id_modelo.id_marca
-        if self.pk:
-            primera_marca = self.marcas_compatibles.first()
-            if primera_marca:
-                return primera_marca
-        return None
+        """Retorna la primera Marca asociada a través de modelos o marcas compatibles."""
+        if not self.pk:
+            return None
+        primer_modelo = self.modelos_compatibles.select_related('id_marca').first()
+        if primer_modelo and primer_modelo.id_marca_id:
+            return primer_modelo.id_marca
+        return self.marcas_compatibles.first()
 
     @property
     def id_marca_id(self):
-        """Retorna el ID de la Marca asociada a través del ModeloDispositivo o marca compatible."""
-        if self.id_modelo_id and self.id_modelo:
-            return self.id_modelo.id_marca_id
-        if self.pk:
-            primera_marca = self.marcas_compatibles.first()
-            if primera_marca:
-                return primera_marca.id_marca
-        return None
+        """Retorna el ID de la primera Marca asociada a través de modelos o marcas compatibles."""
+        marca = self.id_marca
+        return marca.id_marca if marca else None
 
     @property
     def tipo_dispositivo_asociado(self):
-        """Retorna el TipoDispositivo directo o el asociado a través del ModeloDispositivo."""
-        if self.id_tipo_dispositivo_id and self.id_tipo_dispositivo:
-            return self.id_tipo_dispositivo
-        return self.id_modelo.id_tipo_dispositivo if self.id_modelo else None
+        """Retorna el primer TipoDispositivo directo o derivado de los modelos compatibles."""
+        if not self.pk:
+            return None
+        primer_tipo = self.tipos_dispositivo_compatibles.first()
+        if primer_tipo:
+            return primer_tipo
+        primer_modelo = self.modelos_compatibles.select_related('id_tipo_dispositivo').first()
+        return primer_modelo.id_tipo_dispositivo if primer_modelo else None
 
     @property
     def tipo_dispositivo_id_calculado(self):
-        """Retorna el ID del TipoDispositivo directo o derivado del modelo."""
-        if self.id_tipo_dispositivo_id:
-            return self.id_tipo_dispositivo_id
-        return self.id_modelo.id_tipo_dispositivo_id if self.id_modelo else None
+        """Retorna el ID del primer TipoDispositivo directo o derivado de los modelos compatibles."""
+        tipo = self.tipo_dispositivo_asociado
+        return tipo.id_tipo_dispositivo if tipo else None
 
     class Meta:
         db_table = 'producto'
@@ -377,4 +351,35 @@ class DetalleCompatibilidadProductoMarca(models.Model):
 
     def __str__(self):
         return f"Compatibilidad Prod {self.id_producto_id} - Marca {self.id_marca_id}"
+
+
+class DetalleCompatibilidadProductoTipoDispositivo(models.Model):
+    """
+    Tabla intermedia para compatibilidad de productos por formato / tipo de dispositivo (N a M).
+    """
+    id_compatibilidad_tipo_dispositivo = models.AutoField(
+        primary_key=True,
+        help_text='Identificador único del detalle de compatibilidad con tipo de dispositivo.'
+    )
+    id_producto = models.ForeignKey(
+        Producto,
+        on_delete=models.CASCADE,
+        related_name='tipos_dispositivo_compatibles_detalle',
+        db_column='id_producto',
+        help_text='Producto asociado.'
+    )
+    id_tipo_dispositivo = models.ForeignKey(
+        TipoDispositivo,
+        on_delete=models.RESTRICT,
+        related_name='productos_compatibles_detalle',
+        db_column='id_tipo_dispositivo',
+        help_text='Tipo de dispositivo compatible con el producto.'
+    )
+
+    class Meta:
+        db_table = 'producto_tipo_dispositivo_compatibilidad'
+        unique_together = ('id_producto', 'id_tipo_dispositivo')
+
+    def __str__(self):
+        return f"Compatibilidad Prod {self.id_producto_id} - TipoDispositivo {self.id_tipo_dispositivo_id}"
 

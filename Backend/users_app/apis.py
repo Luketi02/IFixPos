@@ -394,7 +394,14 @@ class FiltrarUsuariosApi(APIView):
         input_serializer = FiltrarUsuariosInputSerializer(data=request.query_params)
         input_serializer.is_valid(raise_exception=True)
 
-        usuarios = filtrar_usuarios(**input_serializer.validated_data)
+        filtros = dict(input_serializer.validated_data)
+        es_admin = rol_codigo == 'ADMIN' or rol_nombre == 'Administrador'
+        if not es_admin:
+            # Gestión de Clientes para Técnicos: restringir estrictamente a cuentas con rol CLIENTE
+            filtros['rol_codigo'] = 'CLIENTE'
+            filtros.pop('id_rol', None)
+
+        usuarios = filtrar_usuarios(**filtros)
         serializer = UsuarioFiltradoOutputSerializer(usuarios, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
 

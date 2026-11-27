@@ -852,6 +852,66 @@ class ModificarRolTestCase(TestCase):
         res_invalido = self.client.post("/api/auth/token/refresh/", {"refresh": "token_falso_invalido"}, format='json')
         self.assertEqual(res_invalido.status_code, 401)
 
+    def test_tecnico_filtra_solo_clientes_y_registra_cliente_sin_seleccionar_rol(self):
+        """
+        Gestión de Clientes para Técnico:
+        - /api/users/filtrar/ devuelve únicamente cuentas con rol CLIENTE (incluso si envía id_rol de admin).
+        - /api/users/registro/interno/ permite al técnico registrar un cliente sin indicar rol (forzado a CLIENTE).
+        """
+        rol_tecnico, _ = RolUsuario.objects.get_or_create(
+            codigo='TECNICO',
+            defaults={'nombre_rol': 'Técnico', 'descripcion': 'Rol técnico'}
+        )
+        tecnico = Usuario.objects.create(
+            email='tecnico.gestion.clientes@ifixpos.com',
+            contrasena='hash',
+            fecha_registro=timezone.now().date(),
+            id_rol=rol_tecnico,
+            is_active=True
+        )
+        cliente_existente = Usuario.objects.create(
+            email='cliente.visible.tecnico@ifixpos.com',
+            contrasena='hash',
+            fecha_registro=timezone.now().date(),
+            id_rol=self.rol_cliente,
+            is_active=True
+        )
+        PerfilUsuario.objects.create(
+            id_usuario=cliente_existente,
+            nombre='Laura',
+            apellido='Cliente',
+            dni='34567890',
+            telefono='+5491134567890'
+        )
+
+        self.client.force_authenticate(user=tecnico)
+
+        # 1. Filtrar intentando pedir rol de admin -> igualmente devuelve solo CLIENTE
+        res_filtro = self.client.get(f"/api/users/filtrar/?id_rol={self.admin_user.id_rol_id}")
+        self.assertEqual(res_filtro.status_code, 200)
+        emails = [u['email'] for u in res_filtro.data]
+        self.assertIn('cliente.visible.tecnico@ifixpos.com', emails)
+        self.assertNotIn(self.admin_user.email, emails)
+        self.assertNotIn(tecnico.email, emails)
+
+        # 2. Registrar cliente sin enviar id_rol_asignado
+        payload = {
+            'nombre': 'Carlos',
+            'apellido': 'Nuevo',
+            'dni': '39112233',
+            'email': 'carlos.nuevo.cliente@ifixpos.com',
+            'telefono': '+5491139112233',
+            'contrasena': 'IFix-Test99!'
+        }
+        res_reg = self.client.post("/api/users/registro/interno/", payload, format='json')
+        self.assertEqual(res_reg.status_code, 201)
+        creado = Usuario.objects.select_related('id_rol', 'perfilusuario').get(
+            email='carlos.nuevo.cliente@ifixpos.com'
+        )
+        self.assertEqual(creado.id_rol.codigo, 'CLIENTE')
+        self.assertTrue(creado.is_active)
+        self.assertEqual(creado.perfilusuario.dni, '39112233')
+
 
 
 

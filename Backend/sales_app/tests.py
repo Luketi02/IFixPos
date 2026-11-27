@@ -111,6 +111,8 @@ class SalesAppCU18TestCase(TestCase):
             descripcion='Artículos generales',
             estado=True
         )
+        from catalog_app.models import DetalleCategoriaProducto
+
         self.prod_funda = Producto.objects.create(
             nombre='Funda Antigolpes iPhone 13',
             descripcion='Funda silicona reforzada',
@@ -119,9 +121,9 @@ class SalesAppCU18TestCase(TestCase):
             apto_venta=True,
             apto_reparacion=False,
             apto_consumible=False,
-            modulo_automatico=False,
-            id_categoria=self.categoria
+            modulo_automatico=False
         )
+        DetalleCategoriaProducto.objects.create(id_producto=self.prod_funda, id_categoria=self.categoria)
         self.prod_cargador = Producto.objects.create(
             nombre='Cargador Rápido 20W',
             descripcion='Cargador USB-C',
@@ -130,9 +132,9 @@ class SalesAppCU18TestCase(TestCase):
             apto_venta=True,
             apto_reparacion=False,
             apto_consumible=False,
-            modulo_automatico=False,
-            id_categoria=self.categoria
+            modulo_automatico=False
         )
+        DetalleCategoriaProducto.objects.create(id_producto=self.prod_cargador, id_categoria=self.categoria)
 
         # Stock y Movimientos
         # prod_funda: Ingreso 10, Egreso 2 -> Stock disponible = 8
@@ -1384,8 +1386,8 @@ class RealizarVentaPresencialTestCase(TestCase):
             apto_reparacion=False,
             apto_consumible=False,
             modulo_automatico=False,
-            id_categoria=self.categoria
         )
+        self.prod_cargador.categorias.add(self.categoria)
         self.stock_cargador = Stock.objects.create(
             id_producto=self.prod_cargador,
             stock_minimo=2
@@ -1409,8 +1411,8 @@ class RealizarVentaPresencialTestCase(TestCase):
             apto_reparacion=False,
             apto_consumible=False,
             modulo_automatico=False,
-            id_categoria=self.categoria
         )
+        self.prod_funda.categorias.add(self.categoria)
         self.stock_funda = Stock.objects.create(
             id_producto=self.prod_funda,
             stock_minimo=1
@@ -1434,8 +1436,8 @@ class RealizarVentaPresencialTestCase(TestCase):
             apto_reparacion=False,
             apto_consumible=False,
             modulo_automatico=False,
-            id_categoria=self.categoria
         )
+        self.prod_no_apto.categorias.add(self.categoria)
 
     def test_venta_presencial_consumidor_final_exitosa(self):
         """
@@ -1676,8 +1678,8 @@ class AuditarHistorialBeneficiosTestCase(TestCase):
             apto_reparacion=False,
             apto_consumible=False,
             modulo_automatico=False,
-            id_categoria=self.categoria
         )
+        self.producto.categorias.add(self.categoria)
 
         self.hoy = timezone.now().date()
         self.hace_diez_dias = self.hoy - datetime.timedelta(days=10)
@@ -1872,8 +1874,8 @@ class RevocarBeneficioTestCase(TestCase):
             apto_reparacion=False,
             apto_consumible=False,
             modulo_automatico=False,
-            id_categoria=self.categoria
         )
+        self.producto.categorias.add(self.categoria)
 
         self.hoy = timezone.now().date()
         self.hace_quince_dias = self.hoy - datetime.timedelta(days=15)
@@ -2358,13 +2360,13 @@ class ActualizarCantidadCarritoTestCase(TestCase):
             nombre='Pantalla OLED Test',
             descripcion='Pantalla de repuesto',
             precio_venta=Decimal('100.00'),
-            id_categoria=self.categoria,
             estado=True,
             apto_venta=True,
             apto_reparacion=False,
             apto_consumible=False,
             modulo_automatico=False
         )
+        self.producto.categorias.add(self.categoria)
 
         self.stock = Stock.objects.create(
             id_producto=self.producto,
@@ -2455,8 +2457,8 @@ class CompraInvitadoValidacionesTestCase(APITestCase):
             apto_reparacion=False,
             apto_consumible=False,
             modulo_automatico=False,
-            id_categoria=self.categoria
         )
+        self.producto.categorias.add(self.categoria)
         self.stock = Stock.objects.create(
             id_producto=self.producto,
             stock_minimo=1
@@ -2553,14 +2555,14 @@ class MotorBeneficiosInteligenteTestCase(TestCase):
         self.producto = Producto.objects.create(
             nombre='Funda Protectora Moto G52',
             precio_venta=Decimal('10000.00'),
-            id_categoria=self.categoria,
-            id_modelo=self.modelo,
             estado=True,
             apto_venta=True,
             apto_reparacion=False,
             apto_consumible=False,
             modulo_automatico=False
         )
+        self.producto.categorias.add(self.categoria)
+        self.producto.modelos_compatibles.add(self.modelo)
 
         # Configuraciones maestras
         ConfiguracionSistema.objects.update_or_create(

@@ -145,6 +145,7 @@ function App() {
               <Route element={<RoleRoute allowedRoles={['tecnico', 'admin']} />}>
                 <Route path="/tecnico/dashboard" element={<TechnicianTasksScreen />} />
                 <Route path="/tareas-tecnico" element={<TechnicianTasksScreen />} />
+                <Route path="/tecnico/clientes" element={<AdminUsersScreen modoClientes />} />
                 <Route path="/tecnico/dispositivos/nueva-reparacion" element={<TechnicianModuleScreen forcedModule="nueva-reparacion" />} />
                 <Route path="/tecnico/dispositivos/en-curso" element={<TechnicianModuleScreen forcedModule="en-curso" />} />
                 <Route path="/tecnico/dispositivos/finalizadas" element={<TechnicianModuleScreen forcedModule="finalizadas" />} />

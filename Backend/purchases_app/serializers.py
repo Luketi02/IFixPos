@@ -4,6 +4,17 @@ from django.utils import timezone
 from rest_framework import serializers
 
 
+def _obtener_nombre_categoria_producto(prod) -> str:
+    """Obtiene el nombre de la primera categoría normalizada del producto (usa prefetch si existe)."""
+    if not prod:
+        return ""
+    if hasattr(prod, 'categorias_detalle'):
+        detalles = list(prod.categorias_detalle.all())
+        if detalles and detalles[0].id_categoria:
+            return detalles[0].id_categoria.nombre
+    return ""
+
+
 # ==============================================================================
 # CU-36: FILTRAR PROVEEDORES (SERIALIZERS)
 # ==============================================================================
@@ -248,9 +259,7 @@ class SolicitudProductoOutputSerializer(serializers.Serializer):
         return obj.id_producto.nombre if obj.id_producto else ""
 
     def get_categoria(self, obj):
-        if obj.id_producto and obj.id_producto.id_categoria:
-            return obj.id_producto.id_categoria.nombre
-        return ""
+        return _obtener_nombre_categoria_producto(obj.id_producto)
 
     def get_cantidad_requerida(self, obj):
         return getattr(obj, 'cantidad', 1)
@@ -343,9 +352,7 @@ class CotizacionProductoOutputSerializer(serializers.Serializer):
         return obj.id_producto.nombre if obj.id_producto else ""
 
     def get_categoria(self, obj):
-        if obj.id_producto and obj.id_producto.id_categoria:
-            return obj.id_producto.id_categoria.nombre
-        return ""
+        return _obtener_nombre_categoria_producto(obj.id_producto)
 
     def get_cantidad(self, obj):
         return self._get_cantidad(obj)
@@ -781,9 +788,7 @@ class ProductoSolicitadoOutputSerializer(serializers.Serializer):
         return obj.id_producto.nombre if obj.id_producto else ""
 
     def get_categoria(self, obj):
-        if obj.id_producto and obj.id_producto.id_categoria:
-            return obj.id_producto.id_categoria.nombre
-        return ""
+        return _obtener_nombre_categoria_producto(obj.id_producto)
 
     def get_cantidad_requerida(self, obj):
         return getattr(obj, 'cantidad', 1)
@@ -1081,7 +1086,7 @@ class FichaCotizacionPortalOutputSerializer(serializers.Serializer):
             {
                 "id_producto": item.id_producto_id,
                 "nombre": item.id_producto.nombre if item.id_producto else "",
-                "categoria": item.id_producto.id_categoria.nombre if (item.id_producto and item.id_producto.id_categoria) else "",
+                "categoria": _obtener_nombre_categoria_producto(item.id_producto),
                 "cantidad_requerida": item.cantidad
             }
             for item in items
@@ -1115,9 +1120,7 @@ class CotizacionItemOutputSerializer(serializers.Serializer):
         return obj.id_producto.nombre if obj.id_producto else ""
 
     def get_categoria(self, obj):
-        if obj.id_producto and obj.id_producto.id_categoria:
-            return obj.id_producto.id_categoria.nombre
-        return ""
+        return _obtener_nombre_categoria_producto(obj.id_producto)
 
     def get_cantidad(self, obj):
         return self._get_cantidad(obj)
@@ -1255,9 +1258,7 @@ class DetalleOrdenCompraOutputSerializer(serializers.Serializer):
     subtotal = serializers.SerializerMethodField()
 
     def get_categoria(self, obj):
-        if obj.id_producto and obj.id_producto.id_categoria:
-            return obj.id_producto.id_categoria.nombre
-        return ""
+        return _obtener_nombre_categoria_producto(obj.id_producto)
 
     def get_descripcion_producto(self, obj):
         if obj.id_producto and obj.id_producto.descripcion:

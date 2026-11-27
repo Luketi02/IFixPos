@@ -117,7 +117,7 @@ def filtrar_ordenes_compra(
         'cuit_prov__id_direccion__id_ciudad'
     ).prefetch_related(
         'detalles__id_producto',
-        'detalles__id_producto__id_categoria'
+        'detalles__id_producto__categorias_detalle__id_categoria'
     ).order_by('-fecha_emision', '-id_orden')
 
     id_orden = filtros.get('id_orden')
@@ -174,7 +174,7 @@ def filtrar_solicitudes_cotizacion(
 
     qs = SolicitudCotizacion.objects.prefetch_related(
         'solicitudcotizacionproducto_set__id_producto',
-        'solicitudcotizacionproducto_set__id_producto__id_categoria',
+        'solicitudcotizacionproducto_set__id_producto__categorias_detalle__id_categoria',
         'invitacioncotizar_set__cuit_prov',
         'invitacioncotizar_set__cotizacion_set'
     ).order_by('-fecha_emision', '-id_solicitud')
@@ -231,7 +231,7 @@ def filtrar_cotizaciones(
         'id_invitacion__cuit_prov__id_direccion'
     ).prefetch_related(
         'cotizacionproducto_set__id_producto',
-        'cotizacionproducto_set__id_producto__id_categoria',
+        'cotizacionproducto_set__id_producto__categorias_detalle__id_categoria',
         'id_invitacion__id_solicitud__solicitudcotizacionproducto_set'
     ).order_by('-id_cotizacion')
 
@@ -375,7 +375,7 @@ def listar_solicitudes_cotizacion() -> QuerySet[SolicitudCotizacion]:
     """
     return SolicitudCotizacion.objects.prefetch_related(
         'solicitudcotizacionproducto_set__id_producto',
-        'solicitudcotizacionproducto_set__id_producto__id_categoria',
+        'solicitudcotizacionproducto_set__id_producto__categorias_detalle__id_categoria',
         'invitacioncotizar_set__cuit_prov',
         'invitacioncotizar_set__cotizacion_set'
     ).order_by('-fecha_emision', '-id_solicitud')
@@ -392,7 +392,7 @@ def obtener_detalle_solicitud(id_solicitud: int) -> SolicitudCotizacion:
 
     solicitud = SolicitudCotizacion.objects.prefetch_related(
         'solicitudcotizacionproducto_set__id_producto',
-        'solicitudcotizacionproducto_set__id_producto__id_categoria',
+        'solicitudcotizacionproducto_set__id_producto__categorias_detalle__id_categoria',
         'invitacioncotizar_set__cuit_prov',
         'invitacioncotizar_set__cuit_prov__id_direccion',
         'invitacioncotizar_set__cotizacion_set'
@@ -454,7 +454,7 @@ def obtener_invitacion_por_token(token_acceso: str) -> InvitacionCotizar:
     ).prefetch_related(
         'cotizacion_set',
         'id_solicitud__solicitudcotizacionproducto_set__id_producto',
-        'id_solicitud__solicitudcotizacionproducto_set__id_producto__id_categoria'
+        'id_solicitud__solicitudcotizacionproducto_set__id_producto__categorias_detalle__id_categoria'
     ).filter(token_acceso=token_limpio).first()
 
     if not invitacion:
@@ -490,7 +490,7 @@ def obtener_cotizaciones_por_solicitud(id_solicitud: int) -> QuerySet[Cotizacion
         'id_invitacion__cuit_prov__id_direccion'
     ).prefetch_related(
         'cotizacionproducto_set__id_producto',
-        'cotizacionproducto_set__id_producto__id_categoria'
+        'cotizacionproducto_set__id_producto__categorias_detalle__id_categoria'
     ).filter(
         id_invitacion__id_solicitud=solicitud
     ).order_by('-id_cotizacion')
@@ -513,7 +513,7 @@ def obtener_detalle_cotizacion(id_cotizacion: int) -> Cotizacion:
         'id_invitacion__cuit_prov__id_direccion'
     ).prefetch_related(
         'cotizacionproducto_set__id_producto',
-        'cotizacionproducto_set__id_producto__id_categoria',
+        'cotizacionproducto_set__id_producto__categorias_detalle__id_categoria',
         'id_invitacion__id_solicitud__solicitudcotizacionproducto_set'
     ).filter(id_cotizacion=id_cotizacion).first()
 
@@ -820,7 +820,7 @@ def obtener_articulos_deficitarios_con_transito() -> List[Dict[str, Any]]:
     productos_habilitados = Producto.objects.filter(
         modulo_automatico=True,
         estado=True
-    ).select_related('id_categoria')
+    ).prefetch_related('categorias_detalle__id_categoria')
 
     articulos_deficitarios = []
 
@@ -998,7 +998,7 @@ def obtener_detalle_orden_compra(id_orden: int) -> OrdenCompra:
         )
         .prefetch_related(
             'detalles__id_producto',
-            'detalles__id_producto__id_categoria'
+            'detalles__id_producto__categorias_detalle__id_categoria'
         )
         .filter(pk=id_orden)
         .first()
@@ -1081,7 +1081,7 @@ def obtener_expediente_inspeccion_proveedor(
         )
         .prefetch_related(
             'cotizacionproducto_set__id_producto',
-            'cotizacionproducto_set__id_producto__id_categoria',
+            'cotizacionproducto_set__id_producto__categorias_detalle__id_categoria',
             'id_invitacion__id_solicitud__solicitudcotizacionproducto_set'
         )
         .order_by('-id_cotizacion')
@@ -1098,7 +1098,7 @@ def obtener_expediente_inspeccion_proveedor(
         )
         .prefetch_related(
             'detalles__id_producto',
-            'detalles__id_producto__id_categoria'
+            'detalles__id_producto__categorias_detalle__id_categoria'
         )
         .order_by('-fecha_emision', '-id_orden')
     )

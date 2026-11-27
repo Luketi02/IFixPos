@@ -32,6 +32,8 @@ class CatalogTiendaTestCase(TestCase):
             estado=False
         )
 
+        from catalog_app.models import DetalleCategoriaProducto
+
         # Producto 1: Con stock
         self.prod1 = Producto.objects.create(
             nombre='Pantalla OLED iPhone 12',
@@ -41,9 +43,9 @@ class CatalogTiendaTestCase(TestCase):
             apto_venta=True,
             apto_reparacion=False,
             apto_consumible=False,
-            modulo_automatico=False,
-            id_categoria=self.cat1
+            modulo_automatico=False
         )
+        DetalleCategoriaProducto.objects.create(id_producto=self.prod1, id_categoria=self.cat1)
         self.stock1 = Stock.objects.create(id_producto=self.prod1, stock_minimo=2)
         MovimientoStock.objects.create(
             id_stock=self.stock1,
@@ -62,9 +64,9 @@ class CatalogTiendaTestCase(TestCase):
             apto_venta=True,
             apto_reparacion=False,
             apto_consumible=False,
-            modulo_automatico=False,
-            id_categoria=self.cat2
+            modulo_automatico=False
         )
+        DetalleCategoriaProducto.objects.create(id_producto=self.prod2, id_categoria=self.cat2)
         self.stock2 = Stock.objects.create(id_producto=self.prod2, stock_minimo=1)
 
         # Producto 3: No apto para venta
@@ -76,9 +78,9 @@ class CatalogTiendaTestCase(TestCase):
             apto_venta=False,
             apto_reparacion=True,
             apto_consumible=True,
-            modulo_automatico=False,
-            id_categoria=self.cat1
+            modulo_automatico=False
         )
+        DetalleCategoriaProducto.objects.create(id_producto=self.prod3, id_categoria=self.cat1)
 
         self.client = APIClient()
 
@@ -1358,13 +1360,12 @@ class ProductoImagenesYDescuentosTests(TestCase):
         )
 
         self.assertIsNotNone(producto.id_producto)
-        self.assertEqual(producto.imagen_principal, 'https://example.com/bateria_s23_portada.jpg')
-        self.assertEqual(producto.id_tipo_dispositivo_id, self.tipo_disp.id_tipo_dispositivo)
+        self.assertEqual(producto.tipo_dispositivo_id_calculado, self.tipo_disp.id_tipo_dispositivo)
 
-        # Verificar que se crearon los registros en ImagenProducto
+        # Verificar que se crearon los registros en ImagenProducto (orden = 0 portada)
         imagenes = list(ImagenProducto.objects.filter(id_producto=producto).order_by('orden'))
         self.assertEqual(len(imagenes), 3)
-        self.assertEqual(producto.imagen_principal, imagenes[0].url_imagen)
+        self.assertEqual(imagenes[0].orden, 0)
         self.assertEqual(imagenes[0].url_imagen, 'https://example.com/bateria_s23_portada.jpg')
         self.assertEqual(imagenes[1].url_imagen, 'https://example.com/bateria_s23_dorso.jpg')
 
@@ -1412,7 +1413,7 @@ class ProductoImagenesYDescuentosTests(TestCase):
         self.assertFalse(prod_anon['tiene_descuento'])
         self.assertEqual(prod_anon['precio_final'], Decimal('10000.00'))
         self.assertEqual(prod_anon['tipo_dispositivo_nombre'], 'Smartphone')
-        self.assertEqual(prod_anon['imagen_principal'], 'https://example.com/funda_s23.jpg')
+        self.assertEqual(prod_anon['imagenes'][0], 'https://example.com/funda_s23.jpg')
         self.assertIn('https://example.com/funda_s23.jpg', prod_anon['imagenes'])
 
         # 2. Consulta con cliente autenticado: aplica 20% de descuento ($8000.00)
@@ -1528,7 +1529,7 @@ class ProductoImagenesYDescuentosTests(TestCase):
         self.assertEqual(Decimal(str(response.data['producto']['precio_venta'])), Decimal('48500.50'))
         self.assertTrue(response.data['producto']['apto_reparacion'])
         self.assertTrue(response.data['producto']['modulo_automatico'])
-        self.assertEqual(response.data['producto']['imagen_principal'], '/media/productos/prod_nueva.png')
+        self.assertEqual(response.data['producto']['imagenes'][0], '/media/productos/prod_nueva.png')
         self.assertEqual(len(response.data['producto']['imagenes']), 2)
 
         # 1. Comprobar que Stock.stock_minimo se actualizó a 6
@@ -1809,7 +1810,7 @@ class ProductoCompatibilidadMultiModeloGenericoTestCase(TestCase):
         }
         serializer = ProductoCreateInputSerializer(data=data)
         self.assertFalse(serializer.is_valid())
-        self.assertIn('id_modelo', serializer.errors)
+        self.assertIn('ids_modelos_compatibles', serializer.errors)
 
     def test_validacion_serializer_multi_modelo_sin_modelos_falla(self):
         from catalog_app.serializers import ProductoCreateInputSerializer
@@ -1850,7 +1851,7 @@ class ProductoCompatibilidadMultiModeloGenericoTestCase(TestCase):
         }
         serializer = ProductoCreateInputSerializer(data=data)
         self.assertFalse(serializer.is_valid())
-        self.assertIn('id_tipo_dispositivo', serializer.errors)
+        self.assertIn('ids_tipos_dispositivo_compatibles', serializer.errors)
 
     def test_validacion_serializer_universal_exitoso(self):
         from catalog_app.serializers import ProductoCreateInputSerializer
@@ -1865,3 +1866,52 @@ class ProductoCompatibilidadMultiModeloGenericoTestCase(TestCase):
         self.assertTrue(serializer.is_valid(), serializer.errors)
         self.assertTrue(serializer.validated_data['es_universal'])
         self.assertEqual(serializer.validated_data['tipo_compatibilidad'], 'UNIVERSAL')
+
+    def test_compatibilidad_multi_tipo_dispositivo_normalizado_y_portada_orden_cero(self):
+        """Verifica la tabla intermedia producto_tipo_dispositivo_compatibilidad (N:M) y orden=0 en imágenes."""
+        from catalog_app.models import (
+            TipoDispositivo,
+            DetalleCompatibilidadProductoTipoDispositivo,
+            ImagenProducto,
+        )
+        from catalog_app.services import registrar_producto
+        from catalog_app.selectors import obtener_productos_compatibles_con_equipo
+
+        tipo_tablet = TipoDispositivo.objects.create(nombre='Tablet', estado_activo=True)
+        datos = {
+            'nombre': 'Soporte Plegable Celular y Tablet',
+            'categorias': [self.categoria_acc],
+            'categoria': self.categoria_acc,
+            'precio_venta': 9500.00,
+            'apto_venta': True,
+            'apto_reparacion': False,
+            'apto_consumible': False,
+            'tipo_compatibilidad': 'TIPO_DISPOSITIVO',
+            'ids_tipos_dispositivo_compatibles': [
+                self.tipo_celular.id_tipo_dispositivo,
+                tipo_tablet.id_tipo_dispositivo,
+            ],
+            'imagenes': ['/media/productos/portada.jpg', '/media/productos/extra1.jpg'],
+            'stock_inicial': 5,
+            'stock_minimo': 1,
+        }
+        prod = registrar_producto(usuario_admin=self.admin_user, datos_validados=datos)
+
+        rels = DetalleCompatibilidadProductoTipoDispositivo.objects.filter(id_producto=prod)
+        self.assertEqual(rels.count(), 2)
+        self.assertEqual(
+            set(rels.values_list('id_tipo_dispositivo_id', flat=True)),
+            {self.tipo_celular.id_tipo_dispositivo, tipo_tablet.id_tipo_dispositivo},
+        )
+
+        imgs = list(ImagenProducto.objects.filter(id_producto=prod).order_by('orden'))
+        self.assertEqual(len(imgs), 2)
+        self.assertEqual(imgs[0].orden, 0)
+        self.assertEqual(imgs[0].url_imagen, '/media/productos/portada.jpg')
+        self.assertEqual(imgs[1].orden, 1)
+
+        compat_tablet = obtener_productos_compatibles_con_equipo(
+            id_tipo_dispositivo=tipo_tablet.id_tipo_dispositivo,
+            solo_con_stock=True,
+        )
+        self.assertIn(prod.id_producto, [p.id_producto for p in compat_tablet])

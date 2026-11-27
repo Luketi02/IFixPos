@@ -190,20 +190,21 @@ def obtener_productos_tienda(
     """
     from decimal import Decimal
     from django.db.models import Q
-    from .models import Producto
+    from .models import Producto, TipoCompatibilidadProducto
     from inventory_app.selectors import obtener_stock_actual_producto
     from sales_app.selectors import obtener_beneficios_activos_usuario
 
-    qs = Producto.objects.filter(estado=True, apto_venta=True).select_related(
-        'id_categoria',
-        'id_modelo',
-        'id_modelo__id_marca',
-        'id_modelo__id_tipo_dispositivo',
-        'id_tipo_dispositivo'
-    ).prefetch_related('imagenes', 'modelos_compatibles', 'marcas_compatibles')
+    qs = Producto.objects.filter(estado=True, apto_venta=True).prefetch_related(
+        'categorias_detalle__id_categoria',
+        'imagenes',
+        'modelos_compatibles__id_marca',
+        'modelos_compatibles__id_tipo_dispositivo',
+        'marcas_compatibles',
+        'tipos_dispositivo_compatibles',
+    )
 
     if id_categoria:
-        qs = qs.filter(id_categoria_id=id_categoria)
+        qs = qs.filter(categorias_detalle__id_categoria_id=id_categoria).distinct()
 
     if search:
         termino = search.strip()
@@ -211,12 +212,11 @@ def obtener_productos_tienda(
             qs = qs.filter(
                 Q(nombre__icontains=termino) |
                 Q(descripcion__icontains=termino) |
-                Q(id_modelo__nombre__icontains=termino) |
-                Q(id_modelo__id_marca__nombre__icontains=termino) |
-                Q(id_modelo__id_tipo_dispositivo__nombre__icontains=termino) |
                 Q(modelos_compatibles__nombre__icontains=termino) |
+                Q(modelos_compatibles__id_marca__nombre__icontains=termino) |
+                Q(modelos_compatibles__id_tipo_dispositivo__nombre__icontains=termino) |
                 Q(marcas_compatibles__nombre__icontains=termino) |
-                Q(id_tipo_dispositivo__nombre__icontains=termino)
+                Q(tipos_dispositivo_compatibles__nombre__icontains=termino)
             ).distinct()
 
     qs = qs.order_by('nombre')
@@ -229,37 +229,53 @@ def obtener_productos_tienda(
     for prod in qs:
         cant_stock = obtener_stock_actual_producto(prod.id_producto)
 
-        # Resolver tipo de dispositivo
+        categorias_objs = [d.id_categoria for d in prod.categorias_detalle.all()]
+        cat_principal = categorias_objs[0] if categorias_objs else None
+
+        modelos_objs = list(prod.modelos_compatibles.all())
+        primer_modelo = modelos_objs[0] if modelos_objs else None
+
+        marcas_objs = list(prod.marcas_compatibles.all())
+        tipos_objs = list(prod.tipos_dispositivo_compatibles.all())
+
+        # Resolver marca principal sin queries extra
+        marca_principal = None
+        if primer_modelo and primer_modelo.id_marca_id:
+            marca_principal = primer_modelo.id_marca
+        elif marcas_objs:
+            marca_principal = marcas_objs[0]
+
+        # Resolver tipo de dispositivo principal sin queries extra
         tipo_disp_nombre = ''
         id_tipo_disp = None
-        if prod.id_tipo_dispositivo:
-            tipo_disp_nombre = prod.id_tipo_dispositivo.nombre
-            id_tipo_disp = prod.id_tipo_dispositivo_id
-        elif prod.id_modelo and prod.id_modelo.id_tipo_dispositivo:
-            tipo_disp_nombre = prod.id_modelo.id_tipo_dispositivo.nombre
-            id_tipo_disp = prod.id_modelo.id_tipo_dispositivo_id
+        if tipos_objs:
+            tipo_disp_nombre = tipos_objs[0].nombre
+            id_tipo_disp = tipos_objs[0].id_tipo_dispositivo
+        elif primer_modelo and primer_modelo.id_tipo_dispositivo_id:
+            tipo_disp_nombre = primer_modelo.id_tipo_dispositivo.nombre
+            id_tipo_disp = primer_modelo.id_tipo_dispositivo_id
 
-        # Modelos y marcas compatibles nombres
-        nombres_modelos = [m.nombre for m in prod.modelos_compatibles.all()]
-        nombres_marcas = [m.nombre for m in prod.marcas_compatibles.all()]
+        # Nombres de compatibilidades
+        nombres_modelos = [m.nombre for m in modelos_objs]
+        nombres_marcas = [m.nombre for m in marcas_objs]
+        nombres_tipos = [t.nombre for t in tipos_objs]
+
+        es_univ = prod.tipo_compatibilidad == TipoCompatibilidadProducto.UNIVERSAL
 
         # Modelo nombre visual
-        if prod.es_universal:
+        if es_univ:
             modelo_display = 'Universal / Genérico'
-        elif prod.tipo_compatibilidad == 'MULTI_MODELO':
+        elif prod.tipo_compatibilidad == TipoCompatibilidadProducto.MULTI_MODELO:
             modelo_display = f"Multi-modelo ({len(nombres_modelos)})" if nombres_modelos else 'Múltiples Modelos'
-        elif prod.id_modelo:
-            modelo_display = prod.id_modelo.nombre
+        elif primer_modelo:
+            modelo_display = primer_modelo.nombre
+        elif prod.tipo_compatibilidad == TipoCompatibilidadProducto.TIPO_DISPOSITIVO and nombres_tipos:
+            modelo_display = ', '.join(nombres_tipos)
         else:
             modelo_display = 'General'
 
-        # Resolver imágenes
+        # Resolver imágenes (orden = 0 es la imagen principal)
         imagenes_list = [img.url_imagen for img in prod.imagenes.all()]
-        img_principal = prod.imagen_principal
-        if not img_principal and imagenes_list:
-            img_principal = imagenes_list[0]
-        if img_principal and img_principal not in imagenes_list:
-            imagenes_list.insert(0, img_principal)
 
         # Resolver descuento si existe beneficio para el usuario
         tiene_descuento = False
@@ -283,19 +299,19 @@ def obtener_productos_tienda(
             'nombre': prod.nombre,
             'descripcion': prod.descripcion or '',
             'precio_venta': precio_base,
-            'id_categoria': prod.id_categoria_id,
-            'categoria_nombre': prod.id_categoria.nombre if prod.id_categoria else '',
-            'id_marca': prod.id_marca_id,
-            'marca_nombre': prod.id_marca.nombre if prod.id_marca else '',
-            'id_modelo': prod.id_modelo_id,
+            'id_categoria': cat_principal.id_categoria if cat_principal else None,
+            'categoria_nombre': cat_principal.nombre if cat_principal else '',
+            'categorias': [{'id_categoria': c.id_categoria, 'nombre': c.nombre} for c in categorias_objs],
+            'id_marca': marca_principal.id_marca if marca_principal else None,
+            'marca_nombre': marca_principal.nombre if marca_principal else '',
+            'id_modelo': primer_modelo.id_modelo if primer_modelo else None,
             'modelo_nombre': modelo_display,
             'id_tipo_dispositivo': id_tipo_disp,
             'tipo_dispositivo_nombre': tipo_disp_nombre,
             'tipo_compatibilidad': prod.tipo_compatibilidad,
-            'es_universal': prod.es_universal,
             'modelos_compatibles': nombres_modelos,
             'marcas_compatibles': nombres_marcas,
-            'imagen_principal': img_principal or '',
+            'tipos_dispositivo_compatibles': nombres_tipos,
             'imagenes': imagenes_list,
             'stock_disponible': max(0, cant_stock),
             'en_stock': cant_stock > 0,
@@ -319,29 +335,30 @@ def obtener_productos_compatibles_con_equipo(
 ) -> list:
     """
     Retorna productos compatibles con un equipo siguiendo una rigurosa jerarquía:
-    1. Prioridad 1: Coincidencia EXACTA con el modelo (id_modelo directo o en modelos_compatibles).
-    2. Prioridad 2: Coincidencia por MARCA completa (marcas_compatibles).
-    3. Prioridad 3: Coincidencia por TIPO DE DISPOSITIVO / FORMATO (id_tipo_dispositivo).
-    4. Prioridad 4: Accesorios UNIVERSALES / GENÉRICOS (es_universal=True).
+    1. Prioridad 1: Coincidencia EXACTA con el modelo (modelos_compatibles).
+    2. Prioridad 2: Coincidencia por MARCA completa (marcas_compatibles o marca de modelos_compatibles).
+    3. Prioridad 3: Coincidencia por TIPO DE DISPOSITIVO / FORMATO (tipos_dispositivo_compatibles o modelos).
+    4. Prioridad 4: Accesorios UNIVERSALES / GENÉRICOS (tipo_compatibilidad='UNIVERSAL').
     Optimizado con límite de evaluación para evitar consultas N+1 masivas de stock.
     """
     from django.db.models import Q
-    from .models import Producto
+    from .models import Producto, TipoCompatibilidadProducto
     from inventory_app.selectors import obtener_stock_actual_producto
 
-    base_qs = Producto.objects.filter(estado=True, apto_venta=True).select_related(
-        'id_categoria', 'id_modelo', 'id_tipo_dispositivo'
-    ).prefetch_related('modelos_compatibles', 'marcas_compatibles')
+    base_qs = Producto.objects.filter(estado=True, apto_venta=True).prefetch_related(
+        'categorias_detalle__id_categoria',
+        'modelos_compatibles',
+        'marcas_compatibles',
+        'tipos_dispositivo_compatibles',
+    )
 
     if categorias_ids:
-        base_qs = base_qs.filter(id_categoria_id__in=categorias_ids)
+        base_qs = base_qs.filter(categorias_detalle__id_categoria_id__in=categorias_ids).distinct()
 
     # 1. Búsqueda de Prioridad 1: Específicos del modelo
     productos_modelo = []
     if id_modelo:
-        qs_modelo = base_qs.filter(
-            Q(id_modelo_id=id_modelo) | Q(modelos_compatibles__id_modelo=id_modelo)
-        ).distinct()
+        qs_modelo = base_qs.filter(modelos_compatibles__id_modelo=id_modelo).distinct()
         for p in qs_modelo:
             if not solo_con_stock or obtener_stock_actual_producto(p.id_producto) > 0:
                 productos_modelo.append(p)
@@ -355,7 +372,7 @@ def obtener_productos_compatibles_con_equipo(
     productos_marca = []
     if id_marca:
         qs_marca = base_qs.filter(
-            Q(marcas_compatibles__id_marca=id_marca) | Q(id_modelo__id_marca_id=id_marca)
+            Q(marcas_compatibles__id_marca=id_marca) | Q(modelos_compatibles__id_marca_id=id_marca)
         ).distinct()
         for p in qs_marca:
             if not solo_con_stock or obtener_stock_actual_producto(p.id_producto) > 0:
@@ -370,8 +387,8 @@ def obtener_productos_compatibles_con_equipo(
     productos_tipo = []
     if id_tipo_dispositivo:
         qs_tipo = base_qs.filter(
-            Q(id_tipo_dispositivo_id=id_tipo_dispositivo) |
-            Q(id_modelo__id_tipo_dispositivo_id=id_tipo_dispositivo)
+            Q(tipos_dispositivo_compatibles__id_tipo_dispositivo=id_tipo_dispositivo) |
+            Q(modelos_compatibles__id_tipo_dispositivo_id=id_tipo_dispositivo)
         ).distinct()
         for p in qs_tipo:
             if not solo_con_stock or obtener_stock_actual_producto(p.id_producto) > 0:
@@ -384,7 +401,7 @@ def obtener_productos_compatibles_con_equipo(
 
     # 4. Búsqueda de Prioridad 4: Universales
     productos_universales = []
-    qs_univ = base_qs.filter(es_universal=True).distinct()
+    qs_univ = base_qs.filter(tipo_compatibilidad=TipoCompatibilidadProducto.UNIVERSAL).distinct()
     for p in qs_univ:
         if not solo_con_stock or obtener_stock_actual_producto(p.id_producto) > 0:
             productos_universales.append(p)
@@ -397,14 +414,19 @@ def obtener_productos_compatibles_con_equipo(
 def obtener_producto(id_producto: int) -> Producto:
     """
     CU-68: Recupera un producto específico para edición y consulta detallada.
-    Optimizado con select_related y prefetch_related.
+    Optimizado con prefetch_related sobre las tablas normalizadas.
     Levanta Producto.DoesNotExist si no existe.
     """
-    return Producto.objects.select_related(
-        'id_categoria',
-        'id_modelo',
-        'id_modelo__id_marca',
-        'id_modelo__id_tipo_dispositivo',
-        'id_tipo_dispositivo'
-    ).prefetch_related('imagenes', 'modelos_compatibles', 'marcas_compatibles').get(id_producto=id_producto)
+    return Producto.objects.prefetch_related(
+        'categorias_detalle__id_categoria',
+        'imagenes',
+        'modelos_compatibles_detalle__id_modelo__id_marca',
+        'modelos_compatibles_detalle__id_modelo__id_tipo_dispositivo',
+        'modelos_compatibles__id_marca',
+        'modelos_compatibles__id_tipo_dispositivo',
+        'marcas_compatibles_detalle__id_marca',
+        'marcas_compatibles',
+        'tipos_dispositivo_compatibles_detalle__id_tipo_dispositivo',
+        'tipos_dispositivo_compatibles',
+    ).get(id_producto=id_producto)
 

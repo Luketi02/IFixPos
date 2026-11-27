@@ -371,7 +371,7 @@ export default function AdminInventoryScreen() {
                                 <span className="text-[11px] font-mono text-slate-400">
                                   ID: #{prod.id_producto}
                                 </span>
-                                {prod.es_universal ? (
+                                {prod.tipo_compatibilidad === 'UNIVERSAL' ? (
                                   <button
                                     type="button"
                                     onClick={() => setProductoDetalleCompatibilidad(prod)}
@@ -403,9 +403,9 @@ export default function AdminInventoryScreen() {
                                     type="button"
                                     onClick={() => setProductoDetalleCompatibilidad(prod)}
                                     className="text-[10px] px-2 py-0.5 rounded-full bg-fuchsia-500/10 text-fuchsia-300 border border-fuchsia-500/30 font-medium hover:bg-fuchsia-500/20 transition-all cursor-pointer flex items-center gap-1 shadow-sm"
-                                    title="Clic para ver formato compatible"
+                                    title="Clic para ver formatos compatibles"
                                   >
-                                    💻 Por Formato
+                                    💻 Por Formato {prod.tipos_dispositivo_compatibles?.length ? `(${prod.tipos_dispositivo_compatibles.length})` : ''}
                                   </button>
                                 ) : (
                                   <>
@@ -601,7 +601,7 @@ export default function AdminInventoryScreen() {
 
               {/* Contenido según el modo */}
               <div className="space-y-3">
-                {productoDetalleCompatibilidad.es_universal ? (
+                {productoDetalleCompatibilidad.tipo_compatibilidad === 'UNIVERSAL' ? (
                   <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs flex items-start gap-2.5">
                     <span className="text-xl">🌐</span>
                     <div className="space-y-0.5">
@@ -654,13 +654,24 @@ export default function AdminInventoryScreen() {
                     </div>
                   </div>
                 ) : productoDetalleCompatibilidad.tipo_compatibilidad === 'TIPO_DISPOSITIVO' ? (
-                  <div className="p-3.5 rounded-xl bg-fuchsia-500/10 border border-fuchsia-500/30 text-fuchsia-300 text-xs flex items-start gap-2.5">
-                    <span className="text-xl">💻</span>
-                    <div className="space-y-0.5">
-                      <strong className="block text-fuchsia-200 font-semibold">Compatibilidad por Formato</strong>
-                      <p className="text-[11px] text-fuchsia-300/90 leading-relaxed">
-                        Apto para cualquier dispositivo de tipo {productoDetalleCompatibilidad.tipo_dispositivo || 'seleccionado'} sin distinción de marcas.
-                      </p>
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between text-xs text-slate-300 font-semibold">
+                      <span>Formatos compatibles asignados:</span>
+                      <span className="font-mono text-fuchsia-400 text-[11px]">{productoDetalleCompatibilidad.tipos_dispositivo_compatibles?.length || 0} formatos</span>
+                    </div>
+                    <div className="p-3 rounded-xl bg-slate-900/80 border border-slate-700/60 max-h-48 overflow-y-auto flex flex-wrap gap-1.5">
+                      {productoDetalleCompatibilidad.tipos_dispositivo_compatibles && productoDetalleCompatibilidad.tipos_dispositivo_compatibles.length > 0 ? (
+                        productoDetalleCompatibilidad.tipos_dispositivo_compatibles.map((t) => (
+                          <span
+                            key={t.id_tipo_dispositivo}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs bg-fuchsia-500/15 text-fuchsia-200 border border-fuchsia-500/30 font-medium"
+                          >
+                            💻 {t.nombre}
+                          </span>
+                        ))
+                      ) : (
+                        <p className="text-xs text-slate-500 italic">No tiene formatos asociados.</p>
+                      )}
                     </div>
                   </div>
                 ) : (

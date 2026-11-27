@@ -13,8 +13,8 @@ import logoEmpresa from '../../assets/img/itemLogoVentana.png';
 import { API_BASE_URL } from '../../config/api';
 // Catálogo de categorías para pestañas de navegación rápida
 const CATEGORIAS_CONFIG = [
-  { id: 'all', label: 'Todas las Categorías', badge: '83' },
-  { id: 'algoritmo', label: 'Algoritmo & Compras', badge: '15' },
+  { id: 'all', label: 'Todas las Categorías', badge: '84' },
+  { id: 'algoritmo', label: 'Algoritmo & Compras', badge: '16' },
   { id: 'taller', label: 'Taller & Servicio Técnico', badge: '11' },
   { id: 'fidelizacion', label: 'Fidelización, Descuentos & Tarifas', badge: '14' },
   { id: 'institucional', label: 'Institucional (Master Data)', badge: '16' },
@@ -105,6 +105,7 @@ export default function AdminConfigScreen() {
     esperaUrgenciaTecnicaHoras: '0',
     toleranciaHorasIncumplimientoUrgente: '24',
     diasToleranciaIncumplimientoProveedor: '3',
+    mesesInactividadProveedorSinRespuesta: '6',
 
     // 🔍 Auditoría (Logs Master Switch)
     log_seguridad_accesos: 'True',
@@ -1130,6 +1131,26 @@ export default function AdminConfigScreen() {
                         onChange={(e) => handleInputChange('diasToleranciaIncumplimientoProveedor', e.target.value)}
                       />
                       <p className="text-[10px] text-slate-400">Días de gracia para órdenes comerciales normales antes de penalizar (-5 pts).</p>
+                    </div>
+
+                    {/* mesesInactividadProveedorSinRespuesta */}
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <label className="block text-xs font-semibold text-slate-200">
+                          Inactivación Automática de Proveedor (Meses)
+                        </label>
+                        <CyberTooltip
+                          title="Inactivación Automática por Falta de Respuesta"
+                          text="Cantidad de meses tras los cuales, si un proveedor no responde ninguna orden de compra enviada, el sistema lo marca automáticamente como inactivo y registra un log de auditoría."
+                        />
+                      </div>
+                      <CyberNumberInput
+                        min="1"
+                        max="120"
+                        value={formData.mesesInactividadProveedorSinRespuesta}
+                        onChange={(e) => handleInputChange('mesesInactividadProveedorSinRespuesta', e.target.value)}
+                      />
+                      <p className="text-[10px] text-slate-400">Meses sin contestar órdenes de compra antes de inactivar al proveedor y generar log.</p>
                     </div>
                   </div>
                 </div>

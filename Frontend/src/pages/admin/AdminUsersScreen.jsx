@@ -1,7 +1,9 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
+import PropTypes from 'prop-types';
 import { motion, AnimatePresence } from 'framer-motion';
 import axios from 'axios';
 import useAuth from '../../context/useAuth';
+import { normalizeRole } from '../../utils/roleRoutes';
 import AdminSidebar from '../../components/navigation/AdminSidebar';
 import AdminHeader from '../../components/navigation/AdminHeader';
 import EditUserModal from '../../components/users/EditUserModal';
@@ -10,8 +12,12 @@ import Paginacion from '../../components/common/Paginacion';
 import { EsqueletoTabla } from '../../components/common/EsqueletoCarga';
 
 import { API_BASE_URL } from '../../config/api';
-export default function AdminUsersScreen() {
-  const { token } = useAuth();
+export default function AdminUsersScreen({ modoClientes = false }) {
+  const { token, user } = useAuth();
+  const rolNormalizado = normalizeRole(user?.rol);
+  const esTecnico = rolNormalizado === 'tecnico';
+  const esModoClientes = Boolean(modoClientes || esTecnico);
+  const puedeEditarUsuarios = !esTecnico && !esModoClientes;
   // Estados de Datos
   const [usuarios, setUsuarios] = useState([]);
   const [paginaActual, setPaginaActual] = useState(1);
@@ -158,7 +164,11 @@ export default function AdminUsersScreen() {
       const queryParams = {};
       if (dniVal && dniVal.trim()) queryParams.dni = dniVal.trim();
       if (emailVal && emailVal.trim()) queryParams.email = emailVal.trim();
-      if (rolVal) queryParams.id_rol = rolVal;
+      if (esModoClientes) {
+        queryParams.rol_codigo = 'CLIENTE';
+      } else if (rolVal) {
+        queryParams.id_rol = rolVal;
+      }
       if (estadoVal === 'true' || estadoVal === 'false') queryParams.activo = estadoVal;
       if (ciudadVal) queryParams.id_ciudad = ciudadVal;
       else if (provVal) queryParams.id_provincia = provVal;
@@ -174,7 +184,9 @@ export default function AdminUsersScreen() {
         setPaginaActual(1);
       } catch (err) {
         const data = err.response?.data;
-        let msg = 'No se pudo obtener el directorio de usuarios. Verifique los filtros aplicados.';
+        let msg = esModoClientes
+          ? 'No se pudo obtener el directorio de clientes. Verifique los filtros aplicados.'
+          : 'No se pudo obtener el directorio de usuarios. Verifique los filtros aplicados.';
         if (data) {
           if (typeof data.detail === 'string') msg = data.detail;
           else if (data.error) msg = data.error;
@@ -186,13 +198,13 @@ export default function AdminUsersScreen() {
         setCargando(false);
       }
     },
-    [token, filtroDni, filtroEmail, filtroRol, filtroEstado, filtroPais, filtroProvincia, filtroCiudad]
+    [token, esModoClientes, filtroDni, filtroEmail, filtroRol, filtroEstado, filtroPais, filtroProvincia, filtroCiudad]
   );
 
   const consultarUsuariosRef = useRef(consultarUsuarios);
   consultarUsuariosRef.current = consultarUsuarios;
 
-  // Carga inicial
+  // Carga inicial (o al alternar entre modo clientes y modo usuarios)
   useEffect(() => {
     if (!token) return;
     consultarUsuariosRef.current({
@@ -204,7 +216,7 @@ export default function AdminUsersScreen() {
       id_provincia: '',
       id_ciudad: ''
     });
-  }, [token]);
+  }, [token, esModoClientes]);
 
   const handleAplicarFiltros = (e) => {
     if (e) e.preventDefault();
@@ -269,25 +281,29 @@ export default function AdminUsersScreen() {
 
   return (
     <div className="min-h-screen bg-[#0F172A] text-slate-100 font-sans flex flex-col md:flex-row selection:bg-cyan-500/30 selection:text-cyan-200">
-      {/* Barra Lateral de Administrador */}
-      <AdminSidebar activeMenu="admin-users" />
+      {/* Barra Lateral Dinámica según Rol */}
+      <AdminSidebar activeMenu={esModoClientes ? 'tech-clients' : 'admin-users'} />
 
       {/* Columna Principal */}
       <main className="flex-1 flex flex-col min-w-0 overflow-y-auto">
         {/* Cabecera Superior Unificada */}
         <AdminHeader
-          category="Gestión de Roles"
-          pageName="Usuarios"
-          title="Directorio de Usuarios"
+          category={esModoClientes ? 'Clientes' : 'Gestión de Roles'}
+          pageName={esModoClientes ? 'Gestión de Clientes' : 'Usuarios'}
+          title={esModoClientes ? 'Directorio de Clientes' : 'Directorio de Usuarios'}
         />
 
         <div className="p-6 sm:p-8 space-y-6 flex-1 max-w-7xl w-full mx-auto">
           {/* Barra superior de acciones del Directorio */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
-              <h2 className="text-lg font-bold text-white tracking-tight">Padrón y Gestión de Cuentas</h2>
+              <h2 className="text-lg font-bold text-white tracking-tight">
+                {esModoClientes ? 'Padrón y Gestión de Clientes' : 'Padrón y Gestión de Cuentas'}
+              </h2>
               <p className="text-xs text-slate-400">
-                Consulta usuarios filtrando por datos fiscales o ubicación, o da de alta nuevas cuentas con su rol asignado.
+                {esModoClientes
+                  ? 'Consulta los datos de clientes filtrando por DNI, correo o ubicación, o da de alta nuevas cuentas de clientes.'
+                  : 'Consulta usuarios filtrando por datos fiscales o ubicación, o da de alta nuevas cuentas con su rol asignado.'}
               </p>
             </div>
             <button
@@ -296,7 +312,7 @@ export default function AdminUsersScreen() {
               className="px-4 py-2.5 rounded-xl bg-[#06B6D4] hover:bg-cyan-400 text-slate-950 font-bold text-xs shadow-lg shadow-cyan-500/25 transition-all flex items-center gap-2 self-start sm:self-auto cursor-pointer shrink-0"
             >
               <span>+</span>
-              <span>Registrar Usuario</span>
+              <span>{esModoClientes ? 'Registrar Cliente' : 'Registrar Usuario'}</span>
             </button>
           </div>
 
@@ -378,7 +394,9 @@ export default function AdminUsersScreen() {
                   Filtros de Búsqueda y Segmentación
                 </h2>
                 <p className="text-xs text-slate-400">
-                  Combina búsqueda por DNI o correo con rol, estado de cuenta y ubicación geográfica.
+                  {esModoClientes
+                    ? 'Combina búsqueda por DNI o correo con estado de cuenta y ubicación geográfica.'
+                    : 'Combina búsqueda por DNI o correo con rol, estado de cuenta y ubicación geográfica.'}
                 </p>
               </div>
               {hayFiltrosActivos && (
@@ -392,8 +410,8 @@ export default function AdminUsersScreen() {
               )}
             </div>
 
-            {/* Fila 1: Búsqueda Exacta (DNI y Correo) + Filtros Categóricos (Rol y Estado) */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {/* Fila 1: Búsqueda Exacta (DNI y Correo) + Filtros Categóricos (Rol solo para Admin y Estado) */}
+            <div className={`grid grid-cols-1 sm:grid-cols-2 ${esModoClientes ? 'lg:grid-cols-3' : 'lg:grid-cols-4'} gap-4`}>
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1.5">
                   Documento (DNI)
@@ -415,28 +433,30 @@ export default function AdminUsersScreen() {
                   type="text"
                   value={filtroEmail}
                   onChange={(e) => setFiltroEmail(e.target.value)}
-                  placeholder="Ej: usuario@correo.com"
+                  placeholder={esModoClientes ? 'Ej: cliente@correo.com' : 'Ej: usuario@correo.com'}
                   className="w-full px-3.5 py-2.5 rounded-xl bg-[#0F172A] border border-slate-700 focus:border-cyan-400 text-sm text-white placeholder-slate-500 focus:outline-none transition-colors"
                 />
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                  Rol de Sistema
-                </label>
-                <select
-                  value={filtroRol}
-                  onChange={(e) => setFiltroRol(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#0F172A] border border-slate-700 focus:border-cyan-400 text-sm text-white focus:outline-none transition-colors"
-                >
-                  <option value="">Todos los roles</option>
-                  {roles.map((r) => (
-                    <option key={r.id_rol} value={String(r.id_rol)}>
-                      {r.nombre_rol}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              {!esModoClientes && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                    Rol de Sistema
+                  </label>
+                  <select
+                    value={filtroRol}
+                    onChange={(e) => setFiltroRol(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#0F172A] border border-slate-700 focus:border-cyan-400 text-sm text-white focus:outline-none transition-colors"
+                  >
+                    <option value="">Todos los roles</option>
+                    {roles.map((r) => (
+                      <option key={r.id_rol} value={String(r.id_rol)}>
+                        {r.nombre_rol}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1.5">
@@ -540,7 +560,7 @@ export default function AdminUsersScreen() {
           <div className="bg-[#1E293B] border border-slate-700/80 rounded-2xl shadow-xl overflow-hidden">
             {cargando ? (
               <div className="p-4">
-                <EsqueletoTabla filas={6} columnas={7} />
+                <EsqueletoTabla filas={6} columnas={esModoClientes ? 5 : 7} />
               </div>
             ) : usuarios.length === 0 ? (
               <div className="p-12 text-center space-y-3">
@@ -549,7 +569,9 @@ export default function AdminUsersScreen() {
                 </div>
                 <h3 className="text-base font-bold text-white">No se encontraron resultados</h3>
                 <p className="text-xs sm:text-sm text-slate-400 max-w-md mx-auto">
-                  No existen usuarios registrados que coincidan con la combinación de filtros ingresada.
+                  {esModoClientes
+                    ? 'No existen clientes registrados que coincidan con la combinación de filtros ingresada.'
+                    : 'No existen usuarios registrados que coincidan con la combinación de filtros ingresada.'}
                 </p>
                 {hayFiltrosActivos && (
                   <button
@@ -557,7 +579,7 @@ export default function AdminUsersScreen() {
                     onClick={handleLimpiarFiltros}
                     className="mt-2 px-4 py-2 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/30 text-xs font-semibold transition-colors"
                   >
-                    Ver todos los usuarios
+                    {esModoClientes ? 'Ver todos los clientes' : 'Ver todos los usuarios'}
                   </button>
                 )}
               </div>
@@ -566,13 +588,13 @@ export default function AdminUsersScreen() {
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="bg-slate-900/70 border-b border-slate-700/80 text-[11px] font-mono uppercase text-slate-400">
-                      <th className="py-3.5 px-5">Usuario</th>
+                      <th className="py-3.5 px-5">{esModoClientes ? 'Cliente' : 'Usuario'}</th>
                       <th className="py-3.5 px-4">Documento (DNI)</th>
                       <th className="py-3.5 px-4">Contacto</th>
                       <th className="py-3.5 px-4">Ubicación</th>
-                      <th className="py-3.5 px-4">Rol</th>
+                      {!esModoClientes && <th className="py-3.5 px-4">Rol</th>}
                       <th className="py-3.5 px-4">Estado</th>
-                      <th className="py-3.5 px-5 text-right">Acciones</th>
+                      {puedeEditarUsuarios && <th className="py-3.5 px-5 text-right">Acciones</th>}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/80 text-sm">
@@ -642,16 +664,18 @@ export default function AdminUsersScreen() {
                             )}
                           </td>
 
-                          {/* Rol */}
-                          <td className="py-4 px-4">
-                            <span
-                              className={`inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold border ${obtenerBadgeRol(
-                                nombreRol
-                              )}`}
-                            >
-                              {nombreRol}
-                            </span>
-                          </td>
+                          {/* Rol (solo visible en gestión administrativa de todos los usuarios) */}
+                          {!esModoClientes && (
+                            <td className="py-4 px-4">
+                              <span
+                                className={`inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold border ${obtenerBadgeRol(
+                                  nombreRol
+                                )}`}
+                              >
+                                {nombreRol}
+                              </span>
+                            </td>
+                          )}
 
                           {/* Estado */}
                           <td className="py-4 px-4">
@@ -671,16 +695,18 @@ export default function AdminUsersScreen() {
                             </span>
                           </td>
 
-                          {/* Acción: Editar Usuario */}
-                          <td className="py-4 px-5 text-right">
-                            <button
-                              type="button"
-                              onClick={() => handleAbrirEditar(u)}
-                              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 text-xs font-semibold transition-all"
-                            >
-                              Editar
-                            </button>
-                          </td>
+                          {/* Acción: Editar Usuario (exclusivo Administrador) */}
+                          {puedeEditarUsuarios && (
+                            <td className="py-4 px-5 text-right">
+                              <button
+                                type="button"
+                                onClick={() => handleAbrirEditar(u)}
+                                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 text-xs font-semibold transition-all"
+                              >
+                                Editar
+                              </button>
+                            </td>
+                          )}
                         </tr>
                       );
                     })}
@@ -702,7 +728,7 @@ export default function AdminUsersScreen() {
       </main>
 
       {/* Modal de Edición Administrativa de Usuario */}
-      {modalEditarAbierto && (
+      {puedeEditarUsuarios && modalEditarAbierto && (
         <EditUserModal
           isOpen={modalEditarAbierto}
           onClose={() => {
@@ -715,15 +741,20 @@ export default function AdminUsersScreen() {
         />
       )}
 
-      {/* Modal de Registro Administrativo de Nuevo Usuario */}
+      {/* Modal de Registro de Nuevo Usuario o Cliente */}
       {modalRegistrarAbierto && (
         <RegistrarUsuarioModal
           isOpen={modalRegistrarAbierto}
           onClose={() => setModalRegistrarAbierto(false)}
           roles={roles}
+          permitirSeleccionRol={!esModoClientes}
           onCreated={(msg) => handleUsuarioGuardado(msg)}
         />
       )}
     </div>
   );
 }
+
+AdminUsersScreen.propTypes = {
+  modoClientes: PropTypes.bool
+};

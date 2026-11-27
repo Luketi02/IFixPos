@@ -58,15 +58,12 @@ export default function RegistrarProductoModal({ isOpen, onClose, onSuccess }) {
   // Formulario reactivo
   const [formData, setFormData] = useState({
     nombre: '',
-    id_categoria: '',
     ids_categorias: [],
     id_marca: '',
-    id_modelo: '',
-    id_tipo_dispositivo: '',
     tipo_compatibilidad: 'MONO_MODELO',
-    es_universal: false,
     ids_modelos_compatibles: [],
     ids_marcas_compatibles: [],
+    ids_tipos_dispositivo_compatibles: [],
     imagen_principal: '',
     imagenes: [],
     descripcion: '',
@@ -115,15 +112,12 @@ export default function RegistrarProductoModal({ isOpen, onClose, onSuccess }) {
     setPasoActual(1);
     setFormData({
       nombre: '',
-      id_categoria: '',
       ids_categorias: [],
       id_marca: '',
-      id_modelo: '',
-      id_tipo_dispositivo: '',
       tipo_compatibilidad: 'MONO_MODELO',
-      es_universal: false,
       ids_modelos_compatibles: [],
       ids_marcas_compatibles: [],
+      ids_tipos_dispositivo_compatibles: [],
       imagen_principal: '',
       imagenes: [],
       descripcion: '',
@@ -571,16 +565,16 @@ export default function RegistrarProductoModal({ isOpen, onClose, onSuccess }) {
   const tieneProposito = formData.apto_venta || formData.apto_reparacion || formData.consumible;
 
   // Validaciones por pasos
-  const tieneCategoria = (formData.ids_categorias && formData.ids_categorias.length > 0) || Boolean(formData.id_categoria);
+  const tieneCategoria = Array.isArray(formData.ids_categorias) && formData.ids_categorias.length > 0;
 
   // Validación de Compatibilidad Técnica Modular (CU-12)
   const modoComp = formData.tipo_compatibilidad || 'MONO_MODELO';
   const compatibilidadValida =
     modoComp === 'UNIVERSAL' ||
-    (modoComp === 'MONO_MODELO' && Boolean(formData.id_modelo)) ||
+    (modoComp === 'MONO_MODELO' && Array.isArray(formData.ids_modelos_compatibles) && formData.ids_modelos_compatibles.length > 0) ||
     (modoComp === 'MULTI_MODELO' && Array.isArray(formData.ids_modelos_compatibles) && formData.ids_modelos_compatibles.length > 0) ||
     (modoComp === 'MARCAS' && Array.isArray(formData.ids_marcas_compatibles) && formData.ids_marcas_compatibles.length > 0) ||
-    (modoComp === 'TIPO_DISPOSITIVO' && Boolean(formData.id_tipo_dispositivo));
+    (modoComp === 'TIPO_DISPOSITIVO' && Array.isArray(formData.ids_tipos_dispositivo_compatibles) && formData.ids_tipos_dispositivo_compatibles.length > 0);
 
   const getErrorCompatibilidad = () => {
     if (compatibilidadValida) return '';
@@ -659,25 +653,21 @@ export default function RegistrarProductoModal({ isOpen, onClose, onSuccess }) {
 
     try {
       const imagenesLimpias = (formData.imagenes || []).map((u) => u.trim()).filter(Boolean);
-      const imagenPrincipalLimpia = formData.imagen_principal.trim() || (imagenesLimpias.length > 0 ? imagenesLimpias[0] : null);
+      const portada = (formData.imagen_principal || '').trim();
+      const imagenesOrdenadas = portada
+        ? [portada, ...imagenesLimpias.filter((u) => u !== portada)]
+        : imagenesLimpias;
 
-      const listaIdsCategorias = (formData.ids_categorias && formData.ids_categorias.length > 0)
-        ? formData.ids_categorias.map(Number)
-        : formData.id_categoria ? [Number(formData.id_categoria)] : [];
+      const listaIdsCategorias = (formData.ids_categorias || []).map(Number);
 
       const payload = {
         nombre: formData.nombre.trim(),
-        id_categoria: listaIdsCategorias[0] || null,
         ids_categorias: listaIdsCategorias,
-        id_marca: formData.id_marca ? Number(formData.id_marca) : null,
-        id_modelo: formData.id_modelo ? Number(formData.id_modelo) : null,
-        id_tipo_dispositivo: formData.id_tipo_dispositivo ? Number(formData.id_tipo_dispositivo) : null,
         tipo_compatibilidad: formData.tipo_compatibilidad || 'MONO_MODELO',
-        es_universal: Boolean(formData.es_universal),
         ids_modelos_compatibles: (formData.ids_modelos_compatibles || []).map(Number),
         ids_marcas_compatibles: (formData.ids_marcas_compatibles || []).map(Number),
-        imagen_principal: imagenPrincipalLimpia,
-        imagenes: imagenesLimpias,
+        ids_tipos_dispositivo_compatibles: (formData.ids_tipos_dispositivo_compatibles || []).map(Number),
+        imagenes: imagenesOrdenadas,
         descripcion: formData.descripcion.trim(),
         precio: parseFloat(formData.precio),
         stock_inicial: parseInt(formData.stock_inicial, 10) || 0,

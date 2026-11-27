@@ -893,6 +893,8 @@ class ConsultarDetalleReparacionCU61Tests(TestCase):
             nombre='Repuestos Pantalla',
             estado=True
         )
+        from catalog_app.models import DetalleCategoriaProducto
+
         self.repuesto = Producto.objects.create(
             nombre='Pantalla Liquid Retina',
             precio_venta=300.00,
@@ -900,9 +902,9 @@ class ConsultarDetalleReparacionCU61Tests(TestCase):
             apto_venta=False,
             apto_reparacion=True,
             apto_consumible=True,
-            modulo_automatico=False,
-            id_categoria=self.categoria_prod
+            modulo_automatico=False
         )
+        DetalleCategoriaProducto.objects.create(id_producto=self.repuesto, id_categoria=self.categoria_prod)
 
         self.reparacion = Reparacion.objects.create(
             id_dispositivo=self.dispositivo,
@@ -2620,8 +2622,8 @@ class CargarDiagnosticoTecnicoTestCase(TestCase):
             apto_reparacion=True,
             apto_consumible=True,
             modulo_automatico=False,
-            id_categoria=self.categoria_prod
         )
+        self.producto_pantalla.categorias.add(self.categoria_prod)
         self.producto_bateria = Producto.objects.create(
             nombre='Batería 4000mAh OEM',
             precio_venta=Decimal('80.00'),
@@ -2630,8 +2632,8 @@ class CargarDiagnosticoTecnicoTestCase(TestCase):
             apto_reparacion=True,
             apto_consumible=True,
             modulo_automatico=False,
-            id_categoria=self.categoria_prod
         )
+        self.producto_bateria.categorias.add(self.categoria_prod)
 
     # --------------------------------------------------------------------------
     # 1. PRUEBAS DEL SELECTOR
@@ -2991,23 +2993,23 @@ class ConsultarDiagnosticoYDecisionReparacionTests(TestCase):
         self.producto_bateria = Producto.objects.create(
             nombre='Batería 5000mAh',
             precio_venta=Decimal('150.00'),
-            id_categoria=self.cat_prod,
             estado=True,
             apto_venta=True,
             apto_reparacion=True,
             apto_consumible=True,
             modulo_automatico=False
         )
+        self.producto_bateria.categorias.add(self.cat_prod)
         self.producto_pantalla = Producto.objects.create(
             nombre='Módulo OLED',
             precio_venta=Decimal('300.00'),
-            id_categoria=self.cat_prod,
             estado=True,
             apto_venta=True,
             apto_reparacion=True,
             apto_consumible=True,
             modulo_automatico=False
         )
+        self.producto_pantalla.categorias.add(self.cat_prod)
 
         # 6. Reparación en Esperando Confirmación (con Diagnóstico e Insumos)
         self.reparacion_confirmacion = Reparacion.objects.create(
@@ -4023,8 +4025,8 @@ class NuevoDiagnosticoYDetalleTecnicoTests(TestCase):
             apto_reparacion=True,
             apto_consumible=True,
             modulo_automatico=False,
-            id_categoria=self.cat_prod
         )
+        self.prod_pantalla.categorias.add(self.cat_prod)
         self.prod_bateria = Producto.objects.create(
             nombre='Batería Moto G84 Original',
             precio_venta=Decimal('15000.00'),
@@ -4033,8 +4035,8 @@ class NuevoDiagnosticoYDetalleTecnicoTests(TestCase):
             apto_reparacion=True,
             apto_consumible=True,
             modulo_automatico=False,
-            id_categoria=self.cat_prod
         )
+        self.prod_bateria.categorias.add(self.cat_prod)
 
         # Diagnóstico 1 inicial
         self.diag1 = Diagnostico.objects.create(
@@ -4824,8 +4826,8 @@ class ReportesBITestCase(TestCase):
             apto_reparacion=True,
             apto_consumible=True,
             modulo_automatico=False,
-            id_categoria=cat_prod
         )
+        self.prod_pantalla.categorias.add(cat_prod)
 
         # Dispositivos
         self.disp1 = Dispositivo.objects.create(

@@ -165,6 +165,12 @@ def obtener_dias_validez_cotizacion() -> int:
     from core_app.constantes import VALIDEZ_COTIZACION_DIAS_DEFECTO
     return max(1, obtener_configuracion_int('diasValidezCotizacion', fallback=VALIDEZ_COTIZACION_DIAS_DEFECTO))
 
+
+def obtener_meses_inactividad_proveedor() -> int:
+    """Cantidad de meses sin responder órdenes de compra antes de inactivar automáticamente al proveedor."""
+    from core_app.constantes import MESES_INACTIVIDAD_PROVEEDOR_DEFECTO
+    return max(1, obtener_configuracion_int('mesesInactividadProveedorSinRespuesta', fallback=MESES_INACTIVIDAD_PROVEEDOR_DEFECTO))
+
 def obtener_minutos_vida_access_token() -> int:
     """Minutos de vigencia del token JWT de acceso (`minutosVidaAccessToken`)."""
     from core_app.constantes import VIDA_ACCESS_TOKEN_MINUTOS_DEFECTO

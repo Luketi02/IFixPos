@@ -168,7 +168,7 @@ const ProductCard = memo(function ProductCard({ prod, onSelect }) {
       {/* Título o nombre del producto */}
       <div className="p-4 flex-1 flex flex-col justify-between space-y-3">
         <div className="space-y-1.5">
-          {prod.es_universal ? (
+          {prod.tipo_compatibilidad === 'UNIVERSAL' ? (
             <span className="text-[10px] font-mono px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 inline-flex items-center gap-1 w-fit">
               🌐 Universal
             </span>
@@ -179,6 +179,10 @@ const ProductCard = memo(function ProductCard({ prod, onSelect }) {
           ) : prod.tipo_compatibilidad === 'MARCAS' ? (
             <span className="text-[10px] font-mono px-2 py-0.5 rounded-md bg-violet-500/15 text-violet-300 border border-violet-500/30 inline-flex items-center gap-1 w-fit">
               🏷️ Multimarca
+            </span>
+          ) : prod.tipo_compatibilidad === 'TIPO_DISPOSITIVO' ? (
+            <span className="text-[10px] font-mono px-2 py-0.5 rounded-md bg-fuchsia-500/15 text-fuchsia-300 border border-fuchsia-500/30 inline-flex items-center gap-1 w-fit">
+              💻 Por Formato
             </span>
           ) : null}
           <h2 className="text-[#F8FAFC] font-bold text-base line-clamp-2 group-hover:text-cyan-300 transition-colors leading-snug">
@@ -1114,7 +1118,9 @@ export default function ClientStoreScreen() {
                   {/* Categoría y Estado de Stock */}
                   <div className="flex items-center justify-between gap-3 flex-wrap">
                     <span className="px-3 py-1 rounded-full bg-cyan-500/10 text-cyan-300 border border-cyan-500/30 text-xs font-mono font-medium">
-                      {productoDetalle.categoria_nombre || 'General'}
+                      {Array.isArray(productoDetalle.categorias) && productoDetalle.categorias.length > 0
+                        ? productoDetalle.categorias.map((c) => c.nombre).join(', ')
+                        : 'General'}
                     </span>
                     {productoDetalle.en_stock ? (
                       <span className="px-3 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-xs font-semibold flex items-center gap-1.5">
@@ -1152,7 +1158,7 @@ export default function ClientStoreScreen() {
                       <div className="p-2.5 rounded-xl bg-slate-800/60 border border-slate-700/60">
                         <span className="text-slate-400 text-[10px] uppercase font-mono block">Modelo / Compatibilidad</span>
                         <span className="text-cyan-300 font-semibold text-sm truncate block mt-0.5">
-                          {productoDetalle.es_universal
+                          {productoDetalle.tipo_compatibilidad === 'UNIVERSAL'
                             ? '🌐 Universal (Todos los equipos)'
                             : productoDetalle.tipo_compatibilidad === 'MULTI_MODELO' && productoDetalle.modelos_compatibles?.length > 0
                               ? `📱 Multi-modelo (${productoDetalle.modelos_compatibles.length})`
@@ -1164,7 +1170,9 @@ export default function ClientStoreScreen() {
                       <div className="p-2.5 rounded-xl bg-slate-800/60 border border-slate-700/60">
                         <span className="text-slate-400 text-[10px] uppercase font-mono block">Tipo Dispositivo</span>
                         <span className="text-violet-300 font-semibold text-sm truncate block mt-0.5">
-                          {productoDetalle.tipo_dispositivo_nombre || 'No especificado'}
+                          {(productoDetalle.tipos_dispositivo_compatibles && productoDetalle.tipos_dispositivo_compatibles.length > 0)
+                            ? productoDetalle.tipos_dispositivo_compatibles.join(', ')
+                            : (productoDetalle.tipo_dispositivo_nombre || 'No especificado')}
                         </span>
                       </div>
                     </div>

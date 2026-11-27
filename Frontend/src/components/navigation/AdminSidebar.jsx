@@ -174,6 +174,17 @@ export const TECH_MENU_ITEMS = [
     ]
   },
   {
+    label: 'Clientes',
+    children: [
+      {
+        value: 'tech-clients',
+        label: 'Gestión de Clientes',
+        icon: UserGroupIcon,
+        route: '/tecnico/clientes'
+      }
+    ]
+  },
+  {
     label: 'Caja',
     children: [
       {
@@ -308,6 +319,8 @@ export default function AdminSidebar({
       navigate('/admin/medios-pago');
     } else if (val === 'admin-users') {
       navigate('/admin/usuarios');
+    } else if (val === 'tech-clients') {
+      navigate('/tecnico/clientes');
     } else if (val === 'admin-roles') {
       navigate('/admin/roles');
     } else if (val === 'purchases-suppliers') {

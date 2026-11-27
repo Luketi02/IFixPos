@@ -38,9 +38,6 @@ export default function GenerarOrdenCompraModal({
   const [errorAlerta, setErrorAlerta] = useState('');
   const [mensajeInfo, setMensajeInfo] = useState('');
   const [avisoPrecioHistorico, setAvisoPrecioHistorico] = useState('');
-  const [proveedoresActivos, setProveedoresActivos] = useState([]);
-  const [borradorManualProveedor, setBorradorManualProveedor] = useState('');
-  const [preciosManualesHuerfanos, setPreciosManualesHuerfanos] = useState({});
 
   useEffect(() => {
     if (!errorAlerta) return undefined;
@@ -53,6 +50,12 @@ export default function GenerarOrdenCompraModal({
     const timer = setTimeout(() => setMensajeInfo(''), 6000);
     return () => clearTimeout(timer);
   }, [mensajeInfo]);
+
+  useEffect(() => {
+    if (!avisoPrecioHistorico) return undefined;
+    const timer = setTimeout(() => setAvisoPrecioHistorico(''), 6000);
+    return () => clearTimeout(timer);
+  }, [avisoPrecioHistorico]);
 
   // Reiniciar estado al abrir/cerrar
   useEffect(() => {
@@ -69,39 +72,23 @@ export default function GenerarOrdenCompraModal({
       setErrorAlerta('');
       setMensajeInfo('');
       setAvisoPrecioHistorico('');
-      setBorradorManualProveedor('');
-      setPreciosManualesHuerfanos({});
       return;
     }
 
-    const cargarProductosYProveedores = async () => {
+    const cargarProductos = async () => {
       setCargandoCatalogo(true);
       try {
         const activeToken = token || localStorage.getItem('access_token');
         const config = {
           headers: activeToken ? { Authorization: `Bearer ${activeToken}` } : {}
         };
-        const [respProd, respProv] = await Promise.all([
-          axios.get(`${API_BASE_URL}/api/catalog/productos/`, config),
-          axios.get(`${API_BASE_URL}/api/purchases/proveedores/`, config).catch(() => ({ data: [] }))
-        ]);
+        const respProd = await axios.get(`${API_BASE_URL}/api/catalog/productos/`, config);
         const lista = Array.isArray(respProd.data)
           ? respProd.data
           : Array.isArray(respProd.data?.results)
           ? respProd.data.results
           : [];
         setCatalogoProductos(lista.filter((p) => p.estado !== false));
-
-        const provs = Array.isArray(respProv.data)
-          ? respProv.data
-          : Array.isArray(respProv.data?.results)
-          ? respProv.data.results
-          : [];
-        const activos = provs.filter((p) => p.estado);
-        setProveedoresActivos(activos);
-        if (activos.length > 0) {
-          setBorradorManualProveedor(activos[0].cuit_prov);
-        }
       } catch {
         setErrorAlerta('No se pudo cargar el catálogo de productos e insumos.');
       } finally {
@@ -109,7 +96,7 @@ export default function GenerarOrdenCompraModal({
       }
     };
 
-    cargarProductosYProveedores();
+    cargarProductos();
   }, [isOpen, token]);
 
   // Filtrado reactivo del buscador de catálogo
@@ -122,7 +109,11 @@ export default function GenerarOrdenCompraModal({
       .filter((p) => {
         if (!q) return true;
         const nombre = String(p.nombre || '').toLowerCase();
-        const cat = String(p.nombre_categoria || p.categoria_nombre || '').toLowerCase();
+        const cat = String(
+        (Array.isArray(p.categorias) && p.categorias.length > 0
+          ? p.categorias.map((c) => c.nombre).join(', ')
+          : '') || p.nombre_categoria || p.categoria || ''
+      ).toLowerCase();
         const desc = String(p.descripcion || '').toLowerCase();
         return nombre.includes(q) || cat.includes(q) || desc.includes(q);
       })
@@ -153,7 +144,9 @@ export default function GenerarOrdenCompraModal({
       {
         id_producto: prod.id_producto,
         nombre: prod.nombre,
-        categoria: prod.nombre_categoria || prod.categoria_nombre || 'Insumo de Catálogo',
+        categoria: (Array.isArray(prod.categorias) && prod.categorias.length > 0
+          ? prod.categorias.map((c) => c.nombre).join(', ')
+          : '') || prod.nombre_categoria || prod.categoria || 'Insumo de Catálogo',
         cantidad: 1
       }
     ]);
@@ -246,15 +239,8 @@ export default function GenerarOrdenCompraModal({
 
       // Excepción Paso 3: Si hay productos sin cotización aceptada vigente, mostrar aviso amarillo abajo a la izquierda
       if (listaHuerfanos.length > 0) {
-        const preciosIniciales = {};
-        listaHuerfanos.forEach((h) => {
-          const prodCat = catalogoProductos.find((p) => p.id_producto === h.id_producto);
-          const precioRef = Number(prodCat?.precio_compra || prodCat?.precio_venta || 1000);
-          preciosIniciales[h.id_producto] = precioRef > 0 ? String(precioRef) : '1000';
-        });
-        setPreciosManualesHuerfanos(preciosIniciales);
         setAvisoPrecioHistorico(
-          `Atención: ${listaHuerfanos.length} insumo(s) no posee(n) ningún precio histórico vigente en cotizaciones aceptadas. Puedes iniciar una cotización previa o continuar de todos modos asignando un proveedor manual.`
+          `Atención: ${listaHuerfanos.length} insumo(s) no posee(n) ningún precio histórico vigente en cotizaciones aceptadas. Debe iniciar una Solicitud de Cotización previa.`
         );
         if (listaBorradores.length === 0) {
           setEtapaActual('FORMULARIO');
@@ -272,115 +258,6 @@ export default function GenerarOrdenCompraModal({
     } finally {
       setCalculando(false);
     }
-  };
-
-  // Continuar de todos modos generando borrador manual para los insumos sin precio histórico
-  const handleContinuarSinPrecioHistorico = () => {
-    if (productosHuerfanos.length === 0) return;
-    if (proveedoresActivos.length === 0) {
-      setErrorAlerta('No hay proveedores activos registrados para asignar la compra manual.');
-      return;
-    }
-
-    const cuitElegido = borradorManualProveedor || proveedoresActivos[0].cuit_prov;
-    const provObj = proveedoresActivos.find((p) => p.cuit_prov === cuitElegido) || proveedoresActivos[0];
-
-    const itemsManuales = productosHuerfanos.map((h) => {
-      const cant = Number(h.cantidad_solicitada) || 1;
-      const precioUnit = Number(preciosManualesHuerfanos[h.id_producto] || 1000);
-      return {
-        id_producto: h.id_producto,
-        nombre_producto: h.nombre_producto,
-        cantidad: cant,
-        precio_unitario: String(precioUnit > 0 ? precioUnit : 1000),
-        subtotal: cant * (precioUnit > 0 ? precioUnit : 1000),
-        es_precio_manual: true
-      };
-    });
-
-    const montoManual = itemsManuales.reduce((acc, it) => acc + Number(it.subtotal || 0), 0);
-
-    setBorradores((prev) => {
-      // Si ya existía un borrador del mismo proveedor, fusionar los ítems; si no, añadir nuevo borrador manual
-      const existe = prev.some((b) => b.cuit_prov === provObj.cuit_prov);
-      if (existe) {
-        return prev.map((b) => {
-          if (b.cuit_prov !== provObj.cuit_prov) return b;
-          const idsActuales = new Set((b.items || []).map((it) => it.id_producto));
-          const nuevos = itemsManuales.filter((it) => !idsActuales.has(it.id_producto));
-          const itemsCombinados = [...(b.items || []), ...nuevos];
-          const nuevoTotal = itemsCombinados.reduce((acc, it) => acc + Number(it.subtotal || 0), 0);
-          return {
-            ...b,
-            items: itemsCombinados,
-            monto_total: nuevoTotal,
-            es_manual_sin_cotizacion: true
-          };
-        });
-      }
-      return [
-        ...prev,
-        {
-          cuit_prov: provObj.cuit_prov,
-          nombre_proveedor: provObj.nombre_proveedor,
-          correo: provObj.correo || '',
-          telefono: provObj.telefono || '',
-          ofrece_envio: Boolean(provObj.envio),
-          tipo_entrega: requiereEnvio && provObj.envio ? 2 : 1,
-          tipo_entrega_nombre: requiereEnvio && provObj.envio ? 'Envío a Domicilio' : 'Retiro en Sucursal',
-          sol_tec: esUrgenciaTecnica,
-          items: itemsManuales,
-          monto_total: montoManual,
-          es_manual_sin_cotizacion: true
-        }
-      ];
-    });
-
-    setProductosHuerfanos([]);
-    setAvisoPrecioHistorico('');
-    setEtapaActual('BORRADORES');
-  };
-
-  // Permitir editar proveedor y precio unitario en borradores manuales sin precio histórico
-  const handleCambiarProveedorBorradorManual = (cuitActual, nuevoCuit) => {
-    const provObj = proveedoresActivos.find((p) => p.cuit_prov === nuevoCuit);
-    if (!provObj) return;
-    setBorradores((prev) =>
-      prev.map((b) =>
-        b.cuit_prov === cuitActual
-          ? {
-              ...b,
-              cuit_prov: provObj.cuit_prov,
-              nombre_proveedor: provObj.nombre_proveedor,
-              correo: provObj.correo || '',
-              telefono: provObj.telefono || '',
-              ofrece_envio: Boolean(provObj.envio),
-              tipo_entrega: b.tipo_entrega === 2 && !provObj.envio ? 1 : b.tipo_entrega,
-              tipo_entrega_nombre: b.tipo_entrega === 2 && !provObj.envio ? 'Retiro en Sucursal' : b.tipo_entrega_nombre
-            }
-          : b
-      )
-    );
-  };
-
-  const handleCambiarPrecioManualItem = (cuitProv, idProd, nuevoPrecio) => {
-    const numPrecio = Math.max(0, Number(nuevoPrecio) || 0);
-    setBorradores((prev) =>
-      prev.map((b) => {
-        if (b.cuit_prov !== cuitProv) return b;
-        const nuevosItems = (b.items || []).map((it) =>
-          it.id_producto === idProd
-            ? {
-                ...it,
-                precio_unitario: String(nuevoPrecio),
-                subtotal: Number(it.cantidad || 1) * numPrecio
-              }
-            : it
-        );
-        const totalNuevo = nuevosItems.reduce((acc, it) => acc + Number(it.subtotal || 0), 0);
-        return { ...b, items: nuevosItems, monto_total: totalNuevo };
-      })
-    );
   };
 
   // Excepción Paso 5: Descartar un borrador específico sin afectar al resto
@@ -520,18 +397,11 @@ export default function GenerarOrdenCompraModal({
             <div className="flex flex-wrap items-center gap-2 pt-1">
               <button
                 type="button"
-                onClick={handleContinuarSinPrecioHistorico}
-                className="px-3.5 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs transition-colors cursor-pointer"
-              >
-                Continuar de todos modos →
-              </button>
-              <button
-                type="button"
                 onClick={() => {
                   onClose();
                   navigate('/admin/cotizaciones');
                 }}
-                className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-amber-200 border border-amber-500/40 font-semibold text-xs transition-colors cursor-pointer"
+                className="px-3.5 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs transition-colors cursor-pointer"
               >
                 Ir a Cotizaciones
               </button>
@@ -652,18 +522,11 @@ export default function GenerarOrdenCompraModal({
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      onClick={handleContinuarSinPrecioHistorico}
-                      className="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-amber-400 hover:bg-amber-300 text-slate-950 transition-colors cursor-pointer"
-                    >
-                      Continuar de todos modos →
-                    </button>
-                    <button
-                      type="button"
                       onClick={() => {
                         onClose();
                         navigate('/admin/cotizaciones');
                       }}
-                      className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-amber-200 border border-amber-500/30 transition-colors cursor-pointer"
+                      className="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-amber-400 hover:bg-amber-300 text-slate-950 transition-colors cursor-pointer"
                     >
                       Iniciar Solicitud de Cotización Previa
                     </button>
@@ -680,7 +543,7 @@ export default function GenerarOrdenCompraModal({
                 </div>
 
                 <p className="text-xs text-amber-200/90">
-                  Los siguientes repuestos no registran ningún precio histórico vigente que cumpla las condiciones solicitadas. Puedes emitir una Solicitud de Cotización previa o pulsar <strong>&ldquo;Continuar de todos modos&rdquo;</strong> para asignar proveedor y precio manualmente:
+                  Los siguientes repuestos no registran ningún precio histórico vigente que cumpla las condiciones solicitadas. Debe emitir una Solicitud de Cotización previa antes de generar la orden de compra:
                 </p>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -794,7 +657,9 @@ export default function GenerarOrdenCompraModal({
                               {prod.nombre}
                             </div>
                             <div className="text-[10px] text-slate-400 truncate">
-                              {prod.nombre_categoria || prod.categoria_nombre || 'Catálogo General'}
+                              {(Array.isArray(prod.categorias) && prod.categorias.length > 0
+                            ? prod.categorias.map((c) => c.nombre).join(', ')
+                            : '') || prod.nombre_categoria || prod.categoria || 'Catálogo General'}
                             </div>
                           </div>
                           <span className="w-6 h-6 rounded-lg bg-cyan-500/20 text-cyan-300 flex items-center justify-center font-bold text-xs shrink-0">
@@ -950,35 +815,15 @@ export default function GenerarOrdenCompraModal({
                           <div className="px-5 py-4 bg-slate-900/90 border-b border-slate-800 flex flex-wrap items-center justify-between gap-4">
                             <div>
                               <div className="flex items-center gap-2.5 flex-wrap">
-                                <span className={`px-2.5 py-0.5 rounded-md text-[10px] font-bold uppercase border ${
-                                  borrador.es_manual_sin_cotizacion
-                                    ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
-                                    : 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30'
-                                }`}>
-                                  {borrador.es_manual_sin_cotizacion ? 'Asignación Directa' : 'Proveedor Ganador'}
+                                <span className="px-2.5 py-0.5 rounded-md text-[10px] font-bold uppercase border bg-cyan-500/15 text-cyan-300 border-cyan-500/30">
+                                  Proveedor Ganador
                                 </span>
-                                {borrador.es_manual_sin_cotizacion && proveedoresActivos.length > 0 ? (
-                                  <select
-                                    value={borrador.cuit_prov}
-                                    onChange={(e) => handleCambiarProveedorBorradorManual(borrador.cuit_prov, e.target.value)}
-                                    className="px-3 py-1 rounded-lg bg-[#1E293B] border border-amber-500/40 text-xs font-bold text-white focus:outline-none focus:border-cyan-400"
-                                  >
-                                    {proveedoresActivos.map((p) => (
-                                      <option key={p.cuit_prov} value={p.cuit_prov}>
-                                        {p.nombre_proveedor} (CUIT: {p.cuit_prov})
-                                      </option>
-                                    ))}
-                                  </select>
-                                ) : (
-                                  <>
-                                    <h4 className="text-sm font-extrabold text-white">
-                                      {borrador.nombre_proveedor}
-                                    </h4>
-                                    <span className="text-xs font-mono text-slate-400">
-                                      (CUIT: {borrador.cuit_prov})
-                                    </span>
-                                  </>
-                                )}
+                                <h4 className="text-sm font-extrabold text-white">
+                                  {borrador.nombre_proveedor}
+                                </h4>
+                                <span className="text-xs font-mono text-slate-400">
+                                  (CUIT: {borrador.cuit_prov})
+                                </span>
                               </div>
                               <div className="text-[11px] text-slate-400 mt-1 flex flex-wrap items-center gap-3">
                                 <span>Correo: {borrador.correo || 'No especificado'}</span>
@@ -1049,32 +894,12 @@ export default function GenerarOrdenCompraModal({
                                       {it.cantidad} unid.
                                     </td>
                                     <td className="px-4 py-3 text-right font-mono">
-                                      {it.es_precio_manual ? (
-                                        <div className="inline-flex items-center gap-1">
-                                          <span className="text-slate-400">$</span>
-                                          <input
-                                            type="number"
-                                            step="0.01"
-                                            min="0.01"
-                                            value={it.precio_unitario}
-                                            onChange={(e) =>
-                                              handleCambiarPrecioManualItem(
-                                                borrador.cuit_prov,
-                                                it.id_producto,
-                                                e.target.value
-                                              )
-                                            }
-                                            className="w-24 px-2 py-1 rounded-lg bg-[#1E293B] border border-amber-500/40 text-right text-xs text-white font-mono focus:outline-none focus:border-cyan-400"
-                                          />
-                                        </div>
-                                      ) : (
-                                        <span className="inline-flex items-center gap-1 text-slate-200">
-                                          <svg className="w-3 h-3 text-violet-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
-                                          </svg>
-                                          {formatMoneda(it.precio_unitario)}
-                                        </span>
-                                      )}
+                                      <span className="inline-flex items-center gap-1 text-slate-200">
+                                        <svg className="w-3 h-3 text-violet-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+                                        </svg>
+                                        {formatMoneda(it.precio_unitario)}
+                                      </span>
                                     </td>
                                     <td className="px-5 py-3 text-right font-mono font-bold text-cyan-300">
                                       {formatMoneda(it.subtotal)}

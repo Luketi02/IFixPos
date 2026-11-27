@@ -92,6 +92,7 @@ MAX_LONGITUD_LOG = 1000
 # Valores por defecto para parámetros de negocio en ConfiguracionSistema (§2.3)
 RESERVA_VENTA_PENDIENTE_MINUTOS_DEFECTO = 30
 VALIDEZ_COTIZACION_DIAS_DEFECTO = 15
+MESES_INACTIVIDAD_PROVEEDOR_DEFECTO = 6
 VIDA_ACCESS_TOKEN_MINUTOS_DEFECTO = 60
 VIDA_OTP_RECUPERACION_MINUTOS_DEFECTO = 15
 VIDA_OTP_ADMIN_MINUTOS_DEFECTO = 5
@@ -552,6 +553,12 @@ CATALOGO_CONFIGURACIONES_SISTEMA = {
         'tipo': 'ENTERO',
         'categoria': 'algoritmo',
         'descripcion': 'Días de gracia ante demoras antes de penalizar la confiabilidad del proveedor.'
+    },
+    'mesesInactividadProveedorSinRespuesta': {
+        'valor_defecto': str(MESES_INACTIVIDAD_PROVEEDOR_DEFECTO),
+        'tipo': 'ENTERO',
+        'categoria': 'algoritmo',
+        'descripcion': 'Meses sin responder órdenes de compra antes de inactivar automáticamente al proveedor.'
     },
 
     # 🔍 Auditoría (Logs Master Switch)

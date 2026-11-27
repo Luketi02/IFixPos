@@ -684,8 +684,9 @@ class GeoAppCasosDeUsoTestCase(TestCase):
             usuario=self.admin,
             datos_validados={'id_ciudad': self.ciudad, 'alias': 'Casa Admin', 'nro_calle': 'Calle 1 100', 'nombre_barrio': 'Centro'}
         )
-        ConfiguracionSistema.objects.create(
-            clave='direccionLocal', descripcion='sede', valor=str(personal.id_direccion)
+        ConfiguracionSistema.objects.update_or_create(
+            clave='direccionLocal',
+            defaults={'descripcion': 'sede', 'valor': str(personal.id_direccion)}
         )
 
         sede = guardar_direccion_sede(

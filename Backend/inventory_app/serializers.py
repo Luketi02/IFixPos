@@ -6,14 +6,15 @@ class ProductoStockOutputSerializer(serializers.ModelSerializer):
     """
     Serializador de salida para el inventario de productos y su stock disponible (CU-35).
     """
-    id_categoria = serializers.IntegerField(source='id_categoria_id', read_only=True)
-    categoria = serializers.CharField(source='id_categoria.nombre', read_only=True, default='')
-    id_marca = serializers.IntegerField(source='id_modelo.id_marca_id', read_only=True, default=None, allow_null=True)
-    marca = serializers.CharField(source='id_modelo.id_marca.nombre', read_only=True, default='', allow_null=True)
-    id_modelo = serializers.IntegerField(source='id_modelo_id', read_only=True, default=None, allow_null=True)
-    modelo = serializers.CharField(source='id_modelo.nombre', read_only=True, default='', allow_null=True)
-    id_tipo_dispositivo = serializers.IntegerField(source='id_modelo.id_tipo_dispositivo_id', read_only=True, default=None, allow_null=True)
-    tipo_dispositivo = serializers.CharField(source='id_modelo.id_tipo_dispositivo.nombre', read_only=True, default='', allow_null=True)
+    imagenes = serializers.SerializerMethodField()
+    id_categoria = serializers.SerializerMethodField()
+    categoria = serializers.SerializerMethodField()
+    id_marca = serializers.SerializerMethodField()
+    marca = serializers.SerializerMethodField()
+    id_modelo = serializers.SerializerMethodField()
+    modelo = serializers.SerializerMethodField()
+    id_tipo_dispositivo = serializers.SerializerMethodField()
+    tipo_dispositivo = serializers.SerializerMethodField()
     id_stock = serializers.IntegerField(read_only=True, default=None)
     stock_minimo = serializers.IntegerField(read_only=True, default=0)
     cantidad_actual = serializers.IntegerField(read_only=True, default=0)
@@ -21,9 +22,10 @@ class ProductoStockOutputSerializer(serializers.ModelSerializer):
     categorias = serializers.SerializerMethodField()
     ids_categorias = serializers.SerializerMethodField()
     tipo_compatibilidad = serializers.CharField(read_only=True)
-    es_universal = serializers.BooleanField(read_only=True)
     modelos_compatibles = serializers.SerializerMethodField()
     marcas_compatibles = serializers.SerializerMethodField()
+    tipos_dispositivo_compatibles = serializers.SerializerMethodField()
+    ids_tipos_dispositivo_compatibles = serializers.SerializerMethodField()
 
     class Meta:
         model = Producto
@@ -37,7 +39,7 @@ class ProductoStockOutputSerializer(serializers.ModelSerializer):
             'apto_reparacion',
             'apto_consumible',
             'modulo_automatico',
-            'imagen_principal',
+            'imagenes',
             'id_categoria',
             'categoria',
             'categorias',
@@ -49,29 +51,85 @@ class ProductoStockOutputSerializer(serializers.ModelSerializer):
             'id_tipo_dispositivo',
             'tipo_dispositivo',
             'tipo_compatibilidad',
-            'es_universal',
             'modelos_compatibles',
             'marcas_compatibles',
+            'tipos_dispositivo_compatibles',
+            'ids_tipos_dispositivo_compatibles',
             'id_stock',
             'stock_minimo',
             'cantidad_actual',
             'nivel_stock',
         ]
 
+    def _primer_modelo(self, obj):
+        if hasattr(obj, 'modelos_compatibles_detalle'):
+            detalles = list(obj.modelos_compatibles_detalle.all())
+            if detalles:
+                return detalles[0].id_modelo
+        return None
+
+    def get_imagenes(self, obj):
+        if hasattr(obj, 'imagenes'):
+            return [img.url_imagen for img in obj.imagenes.all()]
+        return []
+
+    def get_imagen_principal(self, obj):
+        imgs = self.get_imagenes(obj)
+        return imgs[0] if imgs else None
+
     def get_categorias(self, obj):
         if hasattr(obj, 'categorias_detalle'):
-            detalles = obj.categorias_detalle.select_related('id_categoria').all()
-            if detalles.exists():
+            detalles = list(obj.categorias_detalle.all())
+            if detalles:
                 return [{'id_categoria': d.id_categoria_id, 'nombre': d.id_categoria.nombre} for d in detalles]
-        if hasattr(obj, 'categorias') and obj.categorias.exists():
-            return [{'id_categoria': c.id_categoria, 'nombre': c.nombre} for c in obj.categorias.all()]
-        if getattr(obj, 'id_categoria', None):
-            return [{'id_categoria': obj.id_categoria.id_categoria, 'nombre': obj.id_categoria.nombre}]
         return []
 
     def get_ids_categorias(self, obj):
+        return [c['id_categoria'] for c in self.get_categorias(obj)]
+
+    def get_id_categoria(self, obj):
         cats = self.get_categorias(obj)
-        return [c['id_categoria'] for c in cats]
+        return cats[0]['id_categoria'] if cats else None
+
+    def get_categoria(self, obj):
+        cats = self.get_categorias(obj)
+        return cats[0]['nombre'] if cats else ''
+
+    def get_id_modelo(self, obj):
+        mod = self._primer_modelo(obj)
+        return mod.id_modelo if mod else None
+
+    def get_modelo(self, obj):
+        mod = self._primer_modelo(obj)
+        return mod.nombre if mod else ''
+
+    def get_id_marca(self, obj):
+        mod = self._primer_modelo(obj)
+        if mod and mod.id_marca_id:
+            return mod.id_marca_id
+        marcas = self.get_marcas_compatibles(obj)
+        return marcas[0]['id_marca'] if marcas else None
+
+    def get_marca(self, obj):
+        mod = self._primer_modelo(obj)
+        if mod and mod.id_marca:
+            return mod.id_marca.nombre
+        marcas = self.get_marcas_compatibles(obj)
+        return marcas[0]['nombre'] if marcas else ''
+
+    def get_id_tipo_dispositivo(self, obj):
+        tipos = self.get_tipos_dispositivo_compatibles(obj)
+        if tipos:
+            return tipos[0]['id_tipo_dispositivo']
+        mod = self._primer_modelo(obj)
+        return mod.id_tipo_dispositivo_id if mod else None
+
+    def get_tipo_dispositivo(self, obj):
+        tipos = self.get_tipos_dispositivo_compatibles(obj)
+        if tipos:
+            return tipos[0]['nombre']
+        mod = self._primer_modelo(obj)
+        return mod.id_tipo_dispositivo.nombre if (mod and mod.id_tipo_dispositivo) else ''
 
     def get_nivel_stock(self, obj) -> str:
         cant = getattr(obj, 'cantidad_actual', 0) or 0
@@ -84,25 +142,33 @@ class ProductoStockOutputSerializer(serializers.ModelSerializer):
 
     def get_modelos_compatibles(self, obj):
         if hasattr(obj, 'modelos_compatibles_detalle'):
-            detalles = obj.modelos_compatibles_detalle.select_related('id_modelo').all()
-            if detalles.exists():
+            detalles = list(obj.modelos_compatibles_detalle.all())
+            if detalles:
                 return [{'id_modelo': d.id_modelo_id, 'nombre': d.id_modelo.nombre} for d in detalles]
-        if hasattr(obj, 'modelos_compatibles') and obj.modelos_compatibles.exists():
-            return [{'id_modelo': m.id_modelo, 'nombre': m.nombre} for m in obj.modelos_compatibles.all()]
-        if getattr(obj, 'id_modelo', None):
-            return [{'id_modelo': obj.id_modelo.id_modelo, 'nombre': obj.id_modelo.nombre}]
         return []
 
     def get_marcas_compatibles(self, obj):
         if hasattr(obj, 'marcas_compatibles_detalle'):
-            detalles = obj.marcas_compatibles_detalle.select_related('id_marca').all()
-            if detalles.exists():
+            detalles = list(obj.marcas_compatibles_detalle.all())
+            if detalles:
                 return [{'id_marca': d.id_marca_id, 'nombre': d.id_marca.nombre} for d in detalles]
-        if hasattr(obj, 'marcas_compatibles') and obj.marcas_compatibles.exists():
-            return [{'id_marca': m.id_marca, 'nombre': m.nombre} for m in obj.marcas_compatibles.all()]
-        if getattr(obj, 'id_modelo', None) and getattr(obj.id_modelo, 'id_marca', None):
-            return [{'id_marca': obj.id_modelo.id_marca.id_marca, 'nombre': obj.id_modelo.id_marca.nombre}]
+        mod = self._primer_modelo(obj)
+        if mod and mod.id_marca:
+            return [{'id_marca': mod.id_marca.id_marca, 'nombre': mod.id_marca.nombre}]
         return []
+
+    def get_tipos_dispositivo_compatibles(self, obj):
+        if hasattr(obj, 'tipos_dispositivo_compatibles_detalle'):
+            detalles = list(obj.tipos_dispositivo_compatibles_detalle.all())
+            if detalles:
+                return [
+                    {'id_tipo_dispositivo': d.id_tipo_dispositivo_id, 'nombre': d.id_tipo_dispositivo.nombre}
+                    for d in detalles
+                ]
+        return []
+
+    def get_ids_tipos_dispositivo_compatibles(self, obj):
+        return [t['id_tipo_dispositivo'] for t in self.get_tipos_dispositivo_compatibles(obj)]
 
 
 class ActualizarStockInputSerializer(serializers.Serializer):

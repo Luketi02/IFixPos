@@ -113,7 +113,7 @@ DATABASES = {
         'PASSWORD': config('DB_PASSWORD'),
         'HOST': config('DB_HOST'),
         'PORT': config('DB_PORT', cast=int),
-        'CONN_MAX_AGE': config('DB_CONN_MAX_AGE', default=60, cast=int),
+        'CONN_MAX_AGE': config('DB_CONN_MAX_AGE', default=0 if DEBUG else 60, cast=int),
     }
 }
 
@@ -197,6 +197,8 @@ CORS_ALLOWED_ORIGINS = list(config(
 ))
 if FRONTEND_URL.rstrip('/') not in CORS_ALLOWED_ORIGINS:
     CORS_ALLOWED_ORIGINS.append(FRONTEND_URL.rstrip('/'))
+
+CORS_ALLOW_CREDENTIALS = True
 
 # ==============================================================================
 # SEGURIDAD HTTPS (se activa con FORZAR_HTTPS=True en el entorno de producción)

@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import PropTypes from 'prop-types';
 import axios from 'axios';
 import useAuth from '../../context/useAuth';
+import { normalizeRole } from '../../utils/roleRoutes';
 import { API_BASE_URL } from '../../config/api';
 import { extraerMensajeError, useMensajeTemporal } from '../../utils/errores';
 import { useAccesibilidadModal } from '../../hooks/useAccesibilidadModal';
@@ -20,8 +21,16 @@ function generarClaveTemporal() {
   return `IFix-${sufijo}!`;
 }
 
-export default function RegistrarUsuarioModal({ isOpen, onClose, roles = [], onCreated }) {
-  const { token } = useAuth();
+export default function RegistrarUsuarioModal({
+  isOpen,
+  onClose,
+  roles = [],
+  permitirSeleccionRol = true,
+  onCreated
+}) {
+  const { token, user } = useAuth();
+  const esTecnico = normalizeRole(user?.rol) === 'tecnico';
+  const mostrarSelectorRol = Boolean(permitirSeleccionRol && !esTecnico);
 
   const [nombre, setNombre] = useState('');
   const [apellido, setApellido] = useState('');
@@ -34,9 +43,10 @@ export default function RegistrarUsuarioModal({ isOpen, onClose, roles = [], onC
   const [idRolSeleccionado, setIdRolSeleccionado] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const [errorMessage, setErrorMessage] = useMensajeTemporal('', 6000);
+  const [errorMessage, setErrorMessage] = useMensajeTemporal(6000);
   const { contenedorRef } = useAccesibilidadModal(isOpen, onClose, submitting);
 
+  // Resetear campos únicamente cuando se abre el modal
   useEffect(() => {
     if (!isOpen) return;
     setNombre('');
@@ -48,18 +58,22 @@ export default function RegistrarUsuarioModal({ isOpen, onClose, roles = [], onC
     setContrasena(generarClaveTemporal());
     setMostrarContrasena(true);
     setErrorMessage('');
+    setIdRolSeleccionado('');
+  }, [isOpen, setErrorMessage]);
 
-    if (Array.isArray(roles) && roles.length > 0) {
+  // Seleccionar rol Cliente por defecto cuando el catálogo de roles esté disponible (sin borrar campos ya ingresados)
+  useEffect(() => {
+    if (!isOpen || !Array.isArray(roles) || roles.length === 0) return;
+    setIdRolSeleccionado((actual) => {
+      if (actual) return actual;
       const rolCliente = roles.find(
         (r) =>
           String(r.codigo || '').toUpperCase() === 'CLIENTE' ||
           String(r.nombre_rol || '').toLowerCase() === 'cliente'
       );
-      setIdRolSeleccionado(String((rolCliente || roles[0]).id_rol));
-    } else {
-      setIdRolSeleccionado('');
-    }
-  }, [isOpen, roles, setErrorMessage]);
+      return String((rolCliente || roles[0]).id_rol);
+    });
+  }, [isOpen, roles]);
 
   if (!isOpen) return null;
 
@@ -102,7 +116,7 @@ export default function RegistrarUsuarioModal({ isOpen, onClose, roles = [], onC
       setErrorMessage('La contraseña inicial debe tener al menos 6 caracteres.');
       return;
     }
-    if (!idRolSeleccionado) {
+    if (mostrarSelectorRol && !idRolSeleccionado) {
       setErrorMessage('Selecciona el rol que tendrá el usuario.');
       return;
     }
@@ -116,9 +130,12 @@ export default function RegistrarUsuarioModal({ isOpen, onClose, roles = [], onC
         email: em,
         telefono: tel,
         telefono_alt: telAlt || null,
-        contrasena,
-        id_rol_asignado: Number(idRolSeleccionado)
+        contrasena
       };
+
+      if (mostrarSelectorRol) {
+        payload.id_rol_asignado = Number(idRolSeleccionado);
+      }
 
       const res = await axios.post(`${API_BASE_URL}/api/users/registro/interno/`, payload, {
         headers: {
@@ -129,17 +146,19 @@ export default function RegistrarUsuarioModal({ isOpen, onClose, roles = [], onC
 
       const rolObj = roles.find((r) => String(r.id_rol) === String(idRolSeleccionado));
       if (typeof onCreated === 'function') {
-        onCreated(
-          `Usuario ${nom} ${ape} (${rolObj?.nombre_rol || 'Rol asignado'}) registrado exitosamente. Credenciales enviadas a ${em}.`,
-          res.data
-        );
+        const msgExito = mostrarSelectorRol
+          ? `Usuario ${nom} ${ape} (${rolObj?.nombre_rol || 'Rol asignado'}) registrado exitosamente. Credenciales enviadas a ${em}.`
+          : `Cliente ${nom} ${ape} registrado exitosamente. Credenciales enviadas a ${em}.`;
+        onCreated(msgExito, res.data);
       }
       onClose();
     } catch (err) {
       setErrorMessage(
         extraerMensajeError(
           err,
-          'No fue posible registrar el usuario. Verifica que el correo o DNI no existan en el sistema.'
+          mostrarSelectorRol
+            ? 'No fue posible registrar el usuario. Verifica que el correo o DNI no existan en el sistema.'
+            : 'No fue posible registrar el cliente. Verifica que el correo o DNI no existan en el sistema.'
         )
       );
     } finally {
@@ -161,10 +180,10 @@ export default function RegistrarUsuarioModal({ isOpen, onClose, roles = [], onC
         <div className="px-6 py-4 bg-[#0F172A]/90 border-b border-slate-800 flex items-center justify-between gap-4">
           <div>
             <span className="text-[11px] font-mono uppercase tracking-wider text-cyan-400">
-              Alta Administrativa de Cuenta
+              {mostrarSelectorRol ? 'Alta Administrativa de Cuenta' : 'Alta de Cuenta de Cliente'}
             </span>
             <h2 id="titulo-registrar-usuario" className="text-lg font-black text-white">
-              Registrar Nuevo Usuario
+              {mostrarSelectorRol ? 'Registrar Nuevo Usuario' : 'Registrar Nuevo Cliente'}
             </h2>
           </div>
           <button
@@ -239,26 +258,28 @@ export default function RegistrarUsuarioModal({ isOpen, onClose, roles = [], onC
               />
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1">
-                Rol de Usuario <span className="text-cyan-400">*</span>
-              </label>
-              <select
-                value={idRolSeleccionado}
-                onChange={(e) => setIdRolSeleccionado(e.target.value)}
-                required
-                className="w-full px-3.5 py-2.5 rounded-xl bg-[#0F172A] border border-cyan-500/40 focus:border-cyan-400 text-sm text-white focus:outline-none cursor-pointer"
-              >
-                <option value="">Selecciona un rol...</option>
-                {roles.map((r) => (
-                  <option key={r.id_rol} value={String(r.id_rol)}>
-                    {r.nombre_rol}
-                  </option>
-                ))}
-              </select>
-            </div>
+            {mostrarSelectorRol && (
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                  Rol de Usuario <span className="text-cyan-400">*</span>
+                </label>
+                <select
+                  value={idRolSeleccionado}
+                  onChange={(e) => setIdRolSeleccionado(e.target.value)}
+                  required
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#0F172A] border border-cyan-500/40 focus:border-cyan-400 text-sm text-white focus:outline-none cursor-pointer"
+                >
+                  <option value="">Selecciona un rol...</option>
+                  {roles.map((r) => (
+                    <option key={r.id_rol} value={String(r.id_rol)}>
+                      {r.nombre_rol}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
-            <div className="sm:col-span-2">
+            <div className={mostrarSelectorRol ? 'sm:col-span-2' : ''}>
               <label className="block text-xs font-semibold text-slate-300 mb-1">
                 Correo Electrónico <span className="text-cyan-400">*</span>
               </label>
@@ -266,7 +287,7 @@ export default function RegistrarUsuarioModal({ isOpen, onClose, roles = [], onC
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="Ej. usuario@correo.com"
+                placeholder={mostrarSelectorRol ? 'Ej. usuario@correo.com' : 'Ej. cliente@correo.com'}
                 required
                 className="w-full px-3.5 py-2.5 rounded-xl bg-[#0F172A] border border-slate-700 focus:border-cyan-400 text-sm text-white placeholder-slate-500 focus:outline-none"
               />
@@ -329,7 +350,9 @@ export default function RegistrarUsuarioModal({ isOpen, onClose, roles = [], onC
                 </button>
               </div>
               <p className="text-[11px] text-slate-400 mt-1">
-                Se enviará un correo electrónico al usuario con sus credenciales de ingreso.
+                {mostrarSelectorRol
+                  ? 'Se enviará un correo electrónico al usuario con sus credenciales de ingreso.'
+                  : 'La cuenta se creará con rol Cliente y se enviará un correo electrónico con sus credenciales de ingreso.'}
               </p>
             </div>
           </div>
@@ -348,7 +371,13 @@ export default function RegistrarUsuarioModal({ isOpen, onClose, roles = [], onC
               disabled={submitting}
               className="px-5 py-2.5 rounded-xl bg-[#06B6D4] hover:bg-cyan-400 text-slate-950 text-xs font-bold shadow-lg shadow-cyan-500/25 disabled:opacity-50 transition-all cursor-pointer flex items-center gap-2"
             >
-              {submitting ? 'Registrando Usuario...' : '+ Registrar Usuario'}
+              {submitting
+                ? mostrarSelectorRol
+                  ? 'Registrando Usuario...'
+                  : 'Registrando Cliente...'
+                : mostrarSelectorRol
+                  ? '+ Registrar Usuario'
+                  : '+ Registrar Cliente'}
             </button>
           </div>
         </form>
@@ -361,5 +390,6 @@ RegistrarUsuarioModal.propTypes = {
   isOpen: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
   roles: PropTypes.array,
+  permitirSeleccionRol: PropTypes.bool,
   onCreated: PropTypes.func
 };

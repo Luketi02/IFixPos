@@ -61,15 +61,12 @@ export default function ModificarProductoModal({ isOpen, producto, onClose, onSu
   // Formulario reactivo
   const [formData, setFormData] = useState({
     nombre: '',
-    id_categoria: '',
     ids_categorias: [],
     id_marca: '',
-    id_modelo: '',
-    id_tipo_dispositivo: '',
     tipo_compatibilidad: 'MONO_MODELO',
-    es_universal: false,
     ids_modelos_compatibles: [],
     ids_marcas_compatibles: [],
+    ids_tipos_dispositivo_compatibles: [],
     imagen_principal: '',
     imagenes: [],
     descripcion: '',
@@ -145,30 +142,32 @@ export default function ModificarProductoModal({ isOpen, producto, onClose, onSu
         setTiposDispositivo(Array.isArray(resTipos.data) ? resTipos.data : []);
 
         const det = resDetalle.data;
-        const idCat = det.id_categoria || producto.id_categoria || '';
         const idMarca = det.id_marca || producto.id_marca || '';
-        const idModelo = det.id_modelo || producto.id_modelo || '';
-        const idTipo = det.id_tipo_dispositivo || producto.id_tipo_dispositivo || '';
 
         const idsCats = (det.ids_categorias && det.ids_categorias.length > 0)
           ? det.ids_categorias.map(String)
           : (det.categorias && det.categorias.length > 0)
             ? det.categorias.map((c) => String(c.id_categoria))
-            : idCat ? [String(idCat)] : [];
+            : [];
+
+        const idsTipos = (det.ids_tipos_dispositivo_compatibles && det.ids_tipos_dispositivo_compatibles.length > 0)
+          ? det.ids_tipos_dispositivo_compatibles.map(String)
+          : (det.tipos_dispositivo_compatibles && det.tipos_dispositivo_compatibles.length > 0)
+            ? det.tipos_dispositivo_compatibles.map((t) => String(t.id_tipo_dispositivo))
+            : [];
+
+        const imgsArr = Array.isArray(det.imagenes) ? det.imagenes : [];
 
         setFormData({
           nombre: det.nombre || producto.nombre || '',
-          id_categoria: idsCats[0] || (idCat ? String(idCat) : ''),
           ids_categorias: idsCats,
           id_marca: idMarca ? String(idMarca) : '',
-          id_modelo: idModelo ? String(idModelo) : '',
-          id_tipo_dispositivo: idTipo ? String(idTipo) : '',
           tipo_compatibilidad: det.tipo_compatibilidad || 'MONO_MODELO',
-          es_universal: Boolean(det.es_universal),
           ids_modelos_compatibles: (det.ids_modelos_compatibles || []).map(String),
           ids_marcas_compatibles: (det.ids_marcas_compatibles || []).map(String),
-          imagen_principal: det.imagen_principal || producto.imagen_principal || '',
-          imagenes: Array.isArray(det.imagenes) ? det.imagenes : [],
+          ids_tipos_dispositivo_compatibles: idsTipos,
+          imagen_principal: imgsArr[0] || '',
+          imagenes: imgsArr,
           descripcion: det.descripcion || producto.descripcion || '',
           precio: String(det.precio_venta ?? producto.precio_venta ?? ''),
           estado: det.estado !== undefined ? Boolean(det.estado) : Boolean(producto.estado),
@@ -190,16 +189,18 @@ export default function ModificarProductoModal({ isOpen, producto, onClose, onSu
       } catch (err) {
         console.error('Error al cargar datos del producto a modificar:', err);
         // Fallback a los datos del prop si falla la petición de detalle
-        const fallbackCats = producto.id_categoria ? [String(producto.id_categoria)] : [];
+        const fallbackCats = (producto.ids_categorias || []).map(String);
+        const fallbackImgs = Array.isArray(producto.imagenes) ? producto.imagenes : [];
         setFormData({
           nombre: producto.nombre || '',
-          id_categoria: fallbackCats[0] || '',
           ids_categorias: fallbackCats,
           id_marca: producto.id_marca ? String(producto.id_marca) : '',
-          id_modelo: producto.id_modelo ? String(producto.id_modelo) : '',
-          id_tipo_dispositivo: producto.id_tipo_dispositivo ? String(producto.id_tipo_dispositivo) : '',
-          imagen_principal: producto.imagen_principal || '',
-          imagenes: [],
+          tipo_compatibilidad: producto.tipo_compatibilidad || 'MONO_MODELO',
+          ids_modelos_compatibles: (producto.modelos_compatibles || []).map((m) => String(m.id_modelo)),
+          ids_marcas_compatibles: (producto.marcas_compatibles || []).map((m) => String(m.id_marca)),
+          ids_tipos_dispositivo_compatibles: (producto.ids_tipos_dispositivo_compatibles || []).map(String),
+          imagen_principal: fallbackImgs[0] || '',
+          imagenes: fallbackImgs,
           descripcion: producto.descripcion || '',
           precio: String(producto.precio_venta || ''),
           estado: Boolean(producto.estado),
@@ -605,16 +606,16 @@ export default function ModificarProductoModal({ isOpen, producto, onClose, onSu
 
   // Validaciones de integridad comercial (Paso 4 del CU-68)
   const tieneProposito = formData.apto_venta || formData.apto_reparacion || formData.consumible;
-  const tieneCategoria = (formData.ids_categorias && formData.ids_categorias.length > 0) || Boolean(formData.id_categoria);
+  const tieneCategoria = Array.isArray(formData.ids_categorias) && formData.ids_categorias.length > 0;
 
   // Validación de Compatibilidad Técnica Modular (CU-68)
   const modoComp = formData.tipo_compatibilidad || 'MONO_MODELO';
   const compatibilidadValida =
     modoComp === 'UNIVERSAL' ||
-    (modoComp === 'MONO_MODELO' && Boolean(formData.id_modelo)) ||
+    (modoComp === 'MONO_MODELO' && Array.isArray(formData.ids_modelos_compatibles) && formData.ids_modelos_compatibles.length > 0) ||
     (modoComp === 'MULTI_MODELO' && Array.isArray(formData.ids_modelos_compatibles) && formData.ids_modelos_compatibles.length > 0) ||
     (modoComp === 'MARCAS' && Array.isArray(formData.ids_marcas_compatibles) && formData.ids_marcas_compatibles.length > 0) ||
-    (modoComp === 'TIPO_DISPOSITIVO' && Boolean(formData.id_tipo_dispositivo));
+    (modoComp === 'TIPO_DISPOSITIVO' && Array.isArray(formData.ids_tipos_dispositivo_compatibles) && formData.ids_tipos_dispositivo_compatibles.length > 0);
 
   const getErrorCompatibilidad = () => {
     if (compatibilidadValida) return '';
@@ -697,25 +698,21 @@ export default function ModificarProductoModal({ isOpen, producto, onClose, onSu
 
     try {
       const imagenesLimpias = (formData.imagenes || []).map((u) => u.trim()).filter(Boolean);
-      const imagenPrincipalLimpia = formData.imagen_principal.trim() || (imagenesLimpias.length > 0 ? imagenesLimpias[0] : null);
+      const portada = (formData.imagen_principal || '').trim();
+      const imagenesOrdenadas = portada
+        ? [portada, ...imagenesLimpias.filter((u) => u !== portada)]
+        : imagenesLimpias;
 
-      const listaIdsCategorias = (formData.ids_categorias && formData.ids_categorias.length > 0)
-        ? formData.ids_categorias.map(Number)
-        : formData.id_categoria ? [Number(formData.id_categoria)] : [];
+      const listaIdsCategorias = (formData.ids_categorias || []).map(Number);
 
       const payload = {
         nombre: formData.nombre.trim(),
-        id_categoria: listaIdsCategorias[0] || null,
         ids_categorias: listaIdsCategorias,
-        id_marca: formData.id_marca ? Number(formData.id_marca) : null,
-        id_modelo: formData.id_modelo ? Number(formData.id_modelo) : null,
-        id_tipo_dispositivo: formData.id_tipo_dispositivo ? Number(formData.id_tipo_dispositivo) : null,
         tipo_compatibilidad: formData.tipo_compatibilidad || 'MONO_MODELO',
-        es_universal: Boolean(formData.es_universal),
         ids_modelos_compatibles: (formData.ids_modelos_compatibles || []).map(Number),
         ids_marcas_compatibles: (formData.ids_marcas_compatibles || []).map(Number),
-        imagen_principal: imagenPrincipalLimpia,
-        imagenes: imagenesLimpias,
+        ids_tipos_dispositivo_compatibles: (formData.ids_tipos_dispositivo_compatibles || []).map(Number),
+        imagenes: imagenesOrdenadas,
         descripcion: formData.descripcion.trim(),
         precio: parseFloat(formData.precio),
         estado: Boolean(formData.estado),

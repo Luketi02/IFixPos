@@ -1,5 +1,6 @@
 import logging
 import secrets
+from datetime import date
 from typing import Dict, Any, Optional, List, Tuple
 from decimal import Decimal
 from django.db import transaction
@@ -398,11 +399,14 @@ def generar_pdf_solicitud_cotizacion(
             Paragraph("Cant. Requerida", estilo_th),
         ]]
 
-        items_sol = solicitud.solicitudcotizacionproducto_set.select_related('id_producto', 'id_producto__id_categoria').all()
+        items_sol = solicitud.solicitudcotizacionproducto_set.select_related('id_producto').prefetch_related(
+            'id_producto__categorias_detalle__id_categoria'
+        ).all()
         for idx, item in enumerate(items_sol, start=1):
             prod = item.id_producto
             nombre_p = prod.nombre if prod else f"Artículo #{item.id_producto_id}"
-            cat_p = prod.id_categoria.nombre if (prod and prod.id_categoria) else "General"
+            dets_cat = list(prod.categorias_detalle.all()) if prod else []
+            cat_p = dets_cat[0].id_categoria.nombre if (dets_cat and dets_cat[0].id_categoria) else "General"
             filas.append([
                 Paragraph(str(idx), estilo_normal),
                 Paragraph(nombre_p, estilo_normal),
@@ -482,7 +486,9 @@ def despachar_correo_cotizacion(*, cotizacion: Cotizacion, token_acceso: str) ->
         ruta_pdf_rel = generar_pdf_solicitud_cotizacion(solicitud, prov, token_acceso)
 
         items_sol = list(
-            solicitud.solicitudcotizacionproducto_set.select_related('id_producto', 'id_producto__id_categoria').all()
+            solicitud.solicitudcotizacionproducto_set.select_related('id_producto').prefetch_related(
+                'id_producto__categorias_detalle__id_categoria'
+            ).all()
         )
         filas_texto = "\n".join(
             f"  - {it.id_producto.nombre if it.id_producto else 'Insumo'} | Cantidad: {it.cantidad} u."
@@ -495,7 +501,7 @@ def despachar_correo_cotizacion(*, cotizacion: Cotizacion, token_acceso: str) ->
                 {it.id_producto.nombre if it.id_producto else f'Artículo #{it.id_producto_id}'}
               </td>
               <td style="padding: 8px 10px; border-bottom: 1px solid #e2e8f0; color: #475569;">
-                {it.id_producto.id_categoria.nombre if (it.id_producto and it.id_producto.id_categoria) else 'General'}
+                {(list(it.id_producto.categorias_detalle.all())[0].id_categoria.nombre if (it.id_producto and list(it.id_producto.categorias_detalle.all())) else 'General')}
               </td>
               <td style="padding: 8px 10px; border-bottom: 1px solid #e2e8f0; text-align: center; font-weight: 700; color: #0891b2;">
                 {it.cantidad} u.
@@ -646,9 +652,7 @@ def generar_solicitud_cotizacion(
                 apto_venta=False,
                 apto_reparacion=False,
                 apto_consumible=False,
-                modulo_automatico=False,
-                id_categoria=None,
-                id_modelo=None
+                modulo_automatico=False
             )
         else:
             prod_instancia = productos_encontrados[item['id_producto']]
@@ -768,9 +772,7 @@ def modificar_solicitud_cotizacion(
                 apto_venta=False,
                 apto_reparacion=False,
                 apto_consumible=False,
-                modulo_automatico=False,
-                id_categoria=None,
-                id_modelo=None
+                modulo_automatico=False
             )
         else:
             prod_instancia = productos_encontrados[item['id_producto']]
@@ -1928,6 +1930,108 @@ def registrar_auditoria_filtro_ordenes_compra(
 # MOTOR AUTÓNOMO DE ABASTECIMIENTO INTELIGENTE (ORQUESTADOR CENTRAL)
 # ==============================================================================
 
+def _restar_meses_calendario(fecha_base: date, meses: int) -> date:
+    """Resta una cantidad entera de meses calendario preservando el último día válido del mes."""
+    import calendar
+    total_meses = (fecha_base.year * 12 + (fecha_base.month - 1)) - meses
+    anio_destino = total_meses // 12
+    mes_destino = (total_meses % 12) + 1
+    ultimo_dia = calendar.monthrange(anio_destino, mes_destino)[1]
+    return date(anio_destino, mes_destino, min(fecha_base.day, ultimo_dia))
+
+
+@transaction.atomic
+def desactivar_proveedores_inactivos_sin_respuesta(
+    *,
+    usuario_ejecutor: Optional[Usuario] = None,
+    fecha_referencia: Optional[date] = None
+) -> List[Dict[str, Any]]:
+    """
+    Evalúa a todos los proveedores activos y coloca automáticamente en estado Inactivo (estado=False)
+    a aquellos que tengan órdenes de compra enviadas hace al menos X meses (parámetro configurable
+    `mesesInactividadProveedorSinRespuesta`) y no hayan respondido/entregado NINGUNA orden de compra
+    en ese período, generando un registro de auditoría en `LogSistema`.
+    """
+    from core_app.models import LogSistema
+    from core_app.selectors import obtener_meses_inactividad_proveedor
+
+    hoy = fecha_referencia or timezone.now().date()
+    meses_limite = obtener_meses_inactividad_proveedor()
+    fecha_limite = _restar_meses_calendario(hoy, meses_limite)
+
+    if usuario_ejecutor is None:
+        usuario_ejecutor = Usuario.objects.filter(
+            Q(id_rol__codigo='ADMIN') | Q(id_rol__nombre_rol__icontains='admin'),
+            is_active=True
+        ).first()
+        if not usuario_ejecutor:
+            usuario_ejecutor = Usuario.objects.filter(is_active=True).first()
+
+    estados_contestados = [
+        OrdenCompra.ESTADO_ENTREGADA,
+        OrdenCompra.ESTADO_ENTREGADA_PARCIALMENTE,
+    ]
+    estados_sin_respuesta = [
+        OrdenCompra.ESTADO_ESPERANDO_ENTREGA,
+        OrdenCompra.ESTADO_CANCELADA,
+    ]
+
+    proveedores_activos = Proveedor.objects.filter(estado=True)
+    desactivados: List[Dict[str, Any]] = []
+
+    for prov in proveedores_activos:
+        # Debe existir al menos una orden de compra enviada sin respuesta cuya emisión supere el umbral de X meses
+        tiene_orden_antigua_sin_respuesta = OrdenCompra.objects.filter(
+            cuit_prov=prov,
+            estado_orden__in=estados_sin_respuesta,
+            fecha_recepcion__isnull=True,
+            fecha_emision__lte=fecha_limite
+        ).exists()
+
+        if not tiene_orden_antigua_sin_respuesta:
+            continue
+
+        # Verificar si contestó/entregó al menos una orden de compra dentro de los últimos X meses
+        contesto_en_periodo = OrdenCompra.objects.filter(
+            cuit_prov=prov,
+            estado_orden__in=estados_contestados
+        ).filter(
+            Q(fecha_recepcion__gte=fecha_limite) |
+            Q(fecha_recepcion__isnull=True, fecha_emision__gte=fecha_limite)
+        ).exists()
+
+        if contesto_en_periodo:
+            continue
+
+        prov.estado = False
+        prov.save(update_fields=['estado'])
+
+        detalle_log = (
+            f"El proveedor '{prov.nombre_proveedor}' (CUIT {prov.cuit_prov}) fue marcado automáticamente como Inactivo "
+            f"por no contestar ninguna orden de compra enviada durante los últimos {meses_limite} mes(es) "
+            f"(fecha límite evaluada: {fecha_limite})."
+        )
+        LogSistema.objects.create(
+            fecha_hora=timezone.now(),
+            accion="Desactivación Automática de Proveedor por Inactividad",
+            detalle=detalle_log[:1000],
+            tipo="INACTIVIDAD_PROVEEDOR",
+            modulo_origen="purchases_app",
+            tabla_afectada="proveedor",
+            id_registro_afectado=str(prov.cuit_prov),
+            id_usuario=usuario_ejecutor
+        )
+
+        desactivados.append({
+            "cuit_prov": prov.cuit_prov,
+            "nombre_proveedor": prov.nombre_proveedor,
+            "meses_sin_respuesta": meses_limite,
+            "fecha_limite": str(fecha_limite)
+        })
+
+    return desactivados
+
+
 @transaction.atomic
 def ejecutar_ciclo_abastecimiento_automatico(
     *,
@@ -2082,6 +2186,14 @@ def ejecutar_ciclo_abastecimiento_automatico(
             })
 
     # ==========================================================================
+    # 1.5 INACTIVACIÓN AUTOMÁTICA DE PROVEEDORES SIN RESPUESTA EN X MESES
+    # ==========================================================================
+    proveedores_desactivados = desactivar_proveedores_inactivos_sin_respuesta(
+        usuario_ejecutor=usuario_ejecutor,
+        fecha_referencia=hoy
+    )
+
+    # ==========================================================================
     # 2. AUDITORÍA DE FALTANTES Y DEMANDA TÉCNICA
     # ==========================================================================
     articulos_deficitarios = obtener_articulos_deficitarios_con_transito()
@@ -2089,7 +2201,10 @@ def ejecutar_ciclo_abastecimiento_automatico(
         LogSistema.objects.create(
             fecha_hora=timezone.now(),
             accion="Motor de Abastecimiento Automático",
-            detalle=f"Ciclo ejecutado exitosamente ({origen_disparo}). Inventario saludable: 0 faltantes detectados.",
+            detalle=(
+                f"Ciclo ejecutado exitosamente ({origen_disparo}). Inventario saludable: 0 faltantes detectados. "
+                f"Proveedores inactivados por falta de respuesta: {len(proveedores_desactivados)}."
+            )[:1000],
             tipo="ABASTECIMIENTO_MOTOR",
             modulo_origen="purchases_app",
             id_usuario=usuario_ejecutor
@@ -2101,6 +2216,7 @@ def ejecutar_ciclo_abastecimiento_automatico(
             "ordenes_emitidas": [],
             "solicitudes_cotizacion": [],
             "ordenes_canceladas_por_incumplimiento": ordenes_canceladas,
+            "proveedores_desactivados_por_inactividad": proveedores_desactivados,
             "origen_disparo": origen_disparo
         }
 
@@ -2241,7 +2357,8 @@ def ejecutar_ciclo_abastecimiento_automatico(
         f"Faltantes escaneados: {len(articulos_deficitarios)}. "
         f"Órdenes de compra emitidas: {len(ordenes_emitidas)}. "
         f"Sondeos de cotización despachados: {len(solicitudes_creadas)}. "
-        f"Órdenes canceladas por incumplimiento: {len(ordenes_canceladas)}."
+        f"Órdenes canceladas por incumplimiento: {len(ordenes_canceladas)}. "
+        f"Proveedores inactivados por falta de respuesta: {len(proveedores_desactivados)}."
     )
     LogSistema.objects.create(
         fecha_hora=timezone.now(),
@@ -2252,7 +2369,7 @@ def ejecutar_ciclo_abastecimiento_automatico(
         id_usuario=usuario_ejecutor
     )
 
-    if ordenes_emitidas or solicitudes_creadas or ordenes_canceladas:
+    if ordenes_emitidas or solicitudes_creadas or ordenes_canceladas or proveedores_desactivados:
         Notificacion.objects.create(
             id_usuario=usuario_ejecutor,
             mensaje=resumen_detalle[:1000],
@@ -2268,6 +2385,7 @@ def ejecutar_ciclo_abastecimiento_automatico(
         "ordenes_emitidas": ordenes_emitidas,
         "solicitudes_cotizacion": solicitudes_creadas,
         "ordenes_canceladas_por_incumplimiento": ordenes_canceladas,
+        "proveedores_desactivados_por_inactividad": proveedores_desactivados,
         "origen_disparo": origen_disparo,
         "fecha_hora": timezone.now()
     }

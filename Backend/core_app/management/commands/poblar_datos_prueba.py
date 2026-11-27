@@ -281,7 +281,6 @@ class Command(BaseCommand):
                     'apto_reparacion': True,
                     'apto_consumible': False,
                     'modulo_automatico': True,
-                    'id_categoria': cat,
                 }
             )
             if not p.categorias.filter(id_categoria=cat.id_categoria).exists():

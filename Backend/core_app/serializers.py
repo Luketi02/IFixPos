@@ -43,6 +43,7 @@ class ConfiguracionUpdateInputSerializer(serializers.Serializer):
             'esperaUrgenciaTecnicaHoras',
             'toleranciaHorasIncumplimientoUrgente',
             'diasToleranciaIncumplimientoProveedor',
+            'mesesInactividadProveedorSinRespuesta',
             'pesoAsignacion_CargaLaboral',
             'pesoAsignacion_Calificacion',
             'pesoAsignacion_Rapidez',
@@ -303,6 +304,16 @@ class ConfiguracionUpdateInputSerializer(serializers.Serializer):
                 if ret < 1 or ret > 100:
                     raise serializers.ValidationError({
                         'backupRetencionCopias': "La cantidad máxima de copias a conservar debe estar entre 1 y 100."
+                    })
+            except (ValueError, TypeError):
+                pass
+
+        if 'mesesInactividadProveedorSinRespuesta' in attrs and attrs['mesesInactividadProveedorSinRespuesta'] not in (None, ''):
+            try:
+                meses_inact = int(str(attrs['mesesInactividadProveedorSinRespuesta']).strip())
+                if meses_inact < 1 or meses_inact > 120:
+                    raise serializers.ValidationError({
+                        'mesesInactividadProveedorSinRespuesta': "El plazo de inactividad de proveedores debe estar entre 1 y 120 meses."
                     })
             except (ValueError, TypeError):
                 pass

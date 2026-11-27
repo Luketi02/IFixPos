@@ -2702,17 +2702,14 @@ def evaluar_beneficio_durante_carrito(
 
     for item in items_carrito:
         prod = getattr(item, 'id_producto', item)
-        id_modelo = getattr(prod, 'id_modelo_id', None) or getattr(prod, 'id_modelo', None)
-        if not id_modelo and hasattr(prod, 'modelos_compatibles'):
-            primer_modelo = prod.modelos_compatibles.first()
-            if primer_modelo:
-                id_modelo = primer_modelo
+        primer_modelo = prod.modelos_compatibles.select_related('id_marca', 'id_tipo_dispositivo').first() if hasattr(prod, 'modelos_compatibles') else None
 
-        id_mod_int = id_modelo.id_modelo if hasattr(id_modelo, 'id_modelo') else id_modelo
-        id_marca_int = getattr(prod, 'id_marca_id', None) or (id_modelo.id_marca_id if hasattr(id_modelo, 'id_marca_id') else None)
-        id_tipo_int = getattr(prod, 'tipo_dispositivo_id_calculado', None) or (id_modelo.id_tipo_dispositivo_id if hasattr(id_modelo, 'id_tipo_dispositivo_id') else None)
+        id_mod_int = primer_modelo.id_modelo if primer_modelo else None
+        id_marca_int = getattr(prod, 'id_marca_id', None) or (primer_modelo.id_marca_id if primer_modelo else None)
+        id_tipo_int = getattr(prod, 'tipo_dispositivo_id_calculado', None) or (primer_modelo.id_tipo_dispositivo_id if primer_modelo else None)
 
-        if not id_mod_int and not id_marca_int and not id_tipo_int and not getattr(prod, 'es_universal', False):
+        es_univ = getattr(prod, 'tipo_compatibilidad', '') == 'UNIVERSAL'
+        if not id_mod_int and not id_marca_int and not id_tipo_int and not es_univ:
             continue
 
         # Buscar accesorios compatibles priorizando modelo exacto, luego marca o universales con stock > 0

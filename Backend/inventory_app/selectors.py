@@ -93,11 +93,13 @@ def filtrar_stock_inventario(
         Value(0)
     )
 
-    qs = Producto.objects.select_related(
-        'id_categoria',
-        'id_modelo',
-        'id_modelo__id_marca',
-        'id_modelo__id_tipo_dispositivo'
+    qs = Producto.objects.prefetch_related(
+        'categorias_detalle__id_categoria',
+        'modelos_compatibles_detalle__id_modelo__id_marca',
+        'modelos_compatibles_detalle__id_modelo__id_tipo_dispositivo',
+        'marcas_compatibles_detalle__id_marca',
+        'tipos_dispositivo_compatibles_detalle__id_tipo_dispositivo',
+        'imagenes',
     ).exclude(
         descripcion__startswith='[SONDEO_MANUAL]'
     ).annotate(
@@ -114,9 +116,9 @@ def filtrar_stock_inventario(
             filtro_texto |= Q(id_producto=int(termino))
         qs = qs.filter(filtro_texto)
 
-    # 4. Filtro por Categoría taxonómica (Soporta N a M)
+    # 4. Filtro por Categoría taxonómica (N a M)
     if id_categoria is not None:
-        qs = qs.filter(Q(id_categoria_id=id_categoria) | Q(categorias_detalle__id_categoria_id=id_categoria)).distinct()
+        qs = qs.filter(categorias_detalle__id_categoria_id=id_categoria).distinct()
 
     # 5. Filtro por Proveedor asociado (vía cotizaciones u órdenes de compra en purchases_app)
     if id_proveedor is not None and str(id_proveedor).strip():
@@ -149,9 +151,6 @@ def filtrar_stock_inventario(
     # 8. Filtro por Ámbito de Compatibilidad Técnica (CU-35 extendido)
     if tipo_compatibilidad and str(tipo_compatibilidad).strip():
         comp_norm = str(tipo_compatibilidad).strip().upper()
-        if comp_norm == 'UNIVERSAL':
-            qs = qs.filter(es_universal=True)
-        else:
-            qs = qs.filter(tipo_compatibilidad=comp_norm)
+        qs = qs.filter(tipo_compatibilidad=comp_norm)
 
     return qs.order_by('nombre')
