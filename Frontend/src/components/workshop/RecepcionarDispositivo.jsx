@@ -7,6 +7,7 @@ import useAuth from '../../context/useAuth';
 import { formatearEstadoReparacion } from '../../utils/repairStatus';
 
 import { API_BASE_URL } from '../../config/api';
+import { escapeHtml } from '../../utils/htmlSanitizer';
 export default function RecepcionarDispositivo({ onAlerta }) {
   const { token, user } = useAuth();
   const navigate = useNavigate();
@@ -224,25 +225,41 @@ export default function RecepcionarDispositivo({ onAlerta }) {
     });
   };
 
-  // Manejo de fotografías de respaldo físico (golpes / rayones)
+  // Manejo de fotografías de respaldo físico (golpes / rayones) con validación de formato raster, tamaño y cantidad
   const handleArchivosFotos = (e) => {
     const files = Array.from(e.target.files || []);
     if (!files.length) return;
 
+    const tiposPermitidos = ['image/png', 'image/jpeg', 'image/webp'];
+    const maxBytes = 5 * 1024 * 1024;
+    const maxFotos = 10;
+
     files.forEach((file) => {
-      if (!file.type.startsWith('image/')) return;
+      if (!tiposPermitidos.includes(file.type)) {
+        dispararMensaje('error', 'Solo se admiten imágenes PNG, JPG o WEBP (no se permiten archivos SVG).');
+        return;
+      }
+      if (file.size > maxBytes) {
+        dispararMensaje('error', `La imagen "${file.name}" supera el límite máximo permitido de 5 MB.`);
+        return;
+      }
       const reader = new FileReader();
       reader.onload = (event) => {
         const base64 = event.target.result;
-        setFotosRespaldo((prev) => [
-          ...prev,
-          {
-            id: `${Date.now()}-${Math.random().toString(36).substring(2, 9)}`,
-            base64,
-            preview: base64,
-            descripcion: ''
+        setFotosRespaldo((prev) => {
+          if (prev.length >= maxFotos) {
+            return prev;
           }
-        ]);
+          return [
+            ...prev,
+            {
+              id: `${Date.now()}-${Math.random().toString(36).substring(2, 9)}`,
+              base64,
+              preview: base64,
+              descripcion: ''
+            }
+          ];
+        });
       };
       reader.readAsDataURL(file);
     });
@@ -527,12 +544,14 @@ export default function RecepcionarDispositivo({ onAlerta }) {
               <button
                 type="button"
                 onClick={() => {
-                  const cli = ticketExito.cliente?.nombre_completo || ticketExito.cliente?.email || 'Cliente';
-                  const dni = ticketExito.cliente?.dni || 'Sin registrar';
-                  const eq = `${ticketExito.dispositivo?.marca || ''} ${ticketExito.dispositivo?.modelo || ''}`.trim();
+                  const cli = escapeHtml(ticketExito.cliente?.nombre_completo || ticketExito.cliente?.email || 'Cliente');
+                  const dni = escapeHtml(ticketExito.cliente?.dni || 'Sin registrar');
+                  const eq = escapeHtml(`${ticketExito.dispositivo?.marca || ''} ${ticketExito.dispositivo?.modelo || ''}`.trim());
+                  const fechaRec = escapeHtml(`${ticketExito.fecha_recepcion || ''} ${ticketExito.hora_recepcion || ''}`.trim());
                   const w = window.open('', '_blank', 'width=800,height=900');
                   if (!w) return;
-                  w.document.write(`<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><title>Términos y Condiciones - IFixPos</title><style>@page{size:A4;margin:0mm}body{font-family:Arial,sans-serif;padding:20mm 18mm;line-height:1.6;color:#0f172a}h1{border-bottom:3px solid #06b6d4;padding-bottom:8px}.box{border:1px solid #cbd5e1;border-left:5px solid #06b6d4;padding:16px;background:#f8fafc;margin:20px 0}.firma{margin-top:80px;border-top:1px solid #64748b;width:260px;text-align:center;padding-top:6px;font-size:12px}.footer{margin-top:45px;border-top:1px solid #e2e8f0;padding-top:8px;font-size:10px;color:#64748b;text-align:center}</style></head><body><h1>IFixPos - Términos y Condiciones de Recepción</h1><div class="box">El cliente <strong>${cli}</strong> con DNI <strong>${dni}</strong> acepta que entrega el dispositivo <strong>${eq}</strong> para su diagnóstico y reparación, que el estado físico declarado y fotografiado en recepción es el vigente, y que conoce y acepta los términos y condiciones del servicio técnico de IFixPos.</div><p>Fecha de ingreso: ${ticketExito.fecha_recepcion || ''} ${ticketExito.hora_recepcion || ''}</p><div class="firma">Firma del cliente</div><div class="footer">Documento oficial emitido por IFixPos ERP • Servicio Técnico Especializado</div><script>window.onload=function(){window.print();}</script></body></html>`);
+                  w.opener = null;
+                  w.document.write(`<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><title>Términos y Condiciones - IFixPos</title><style>@page{size:A4;margin:0mm}body{font-family:Arial,sans-serif;padding:20mm 18mm;line-height:1.6;color:#0f172a}h1{border-bottom:3px solid #06b6d4;padding-bottom:8px}.box{border:1px solid #cbd5e1;border-left:5px solid #06b6d4;padding:16px;background:#f8fafc;margin:20px 0}.firma{margin-top:80px;border-top:1px solid #64748b;width:260px;text-align:center;padding-top:6px;font-size:12px}.footer{margin-top:45px;border-top:1px solid #e2e8f0;padding-top:8px;font-size:10px;color:#64748b;text-align:center}</style></head><body><h1>IFixPos - Términos y Condiciones de Recepción</h1><div class="box">El cliente <strong>${cli}</strong> con DNI <strong>${dni}</strong> acepta que entrega el dispositivo <strong>${eq}</strong> para su diagnóstico y reparación, que el estado físico declarado y fotografiado en recepción es el vigente, y que conoce y acepta los términos y condiciones del servicio técnico de IFixPos.</div><p>Fecha de ingreso: ${fechaRec}</p><div class="firma">Firma del cliente</div><div class="footer">Documento oficial emitido por IFixPos ERP • Servicio Técnico Especializado</div><script>window.onload=function(){window.print();}</script></body></html>`);
                   w.document.close();
                 }}
                 className="px-5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-cyan-500/40 font-semibold text-xs transition-all"
@@ -563,9 +582,8 @@ export default function RecepcionarDispositivo({ onAlerta }) {
         <div className="bg-[#1E293B] border border-slate-700/80 rounded-2xl p-6 shadow-xl space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <h2 className="text-base sm:text-lg font-bold text-white tracking-tight flex items-center gap-2">
-                <span>🔍</span>
-                <span>Fase 1: Búsqueda de Orden Pendiente de Ingreso</span>
+              <h2 className="text-base sm:text-lg font-bold text-white tracking-tight">
+                Búsqueda de Orden Pendiente de Ingreso
               </h2>
               <p className="text-xs text-slate-400 mt-0.5">
                 Localiza la orden del cliente para verificar los datos cargados previamente de forma virtual.
@@ -861,15 +879,7 @@ export default function RecepcionarDispositivo({ onAlerta }) {
               {/* Barra Superior de la Fase 2 */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-700/80 pb-4">
                 <div>
-                  <div className="flex items-center gap-2">
-                    <span className="px-2.5 py-0.5 rounded-full bg-purple-500/15 text-purple-300 text-xs font-mono font-bold border border-purple-500/30 uppercase tracking-wider">
-                      Fase 2: El Mostrador
-                    </span>
-                    <span className="text-xs text-cyan-400 font-mono font-bold">
-                      Orden #{reparacionSeleccionada.id_reparacion}
-                    </span>
-                  </div>
-                  <h3 className="text-xl font-black text-white mt-1 tracking-tight">
+                  <h3 className="text-xl font-black text-white tracking-tight">
                     Auditoría de Ingreso y Confirmación de Recepción
                   </h3>
                   <p className="text-xs text-slate-300 mt-0.5">

@@ -1,7 +1,11 @@
 import { useState, useEffect } from 'react';
 import PropTypes from 'prop-types';
 import { motion, AnimatePresence } from 'framer-motion';
-import { OPCIONES_TIPO_FLUJO_MEDIO_PAGO } from '../../utils/mediosPago';
+import {
+  OPCIONES_TIPO_FLUJO_MEDIO_PAGO,
+  esMedioPagoTarjeta,
+  MENSAJE_TARJETA_ADMIN_PENDIENTE
+} from '../../utils/mediosPago';
 
 /**
  * Modal Cyber-Tech para Registrar Medio de Pago.
@@ -35,6 +39,10 @@ export default function RegistrarMedioPagoModal({
   if (!isOpen) return null;
 
   const opcionFlujoActual = OPCIONES_TIPO_FLUJO_MEDIO_PAGO.find((o) => o.value === tipoFlujo);
+  const esCanalTarjeta = esMedioPagoTarjeta({ nombre, tipo_flujo: tipoFlujo });
+  const esReactivacionTarjeta = reactivacionPendiente
+    ? esMedioPagoTarjeta(reactivacionPendiente)
+    : false;
 
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -113,6 +121,11 @@ export default function RegistrarMedioPagoModal({
                   Este medio de pago (<strong>{reactivacionPendiente.nombre}</strong>) se encontraba deshabilitado en el sistema.
                   ¿Desea reactivarlo y habilitarlo inmediatamente para la facturación?
                 </p>
+                {esReactivacionTarjeta && (
+                  <div className="p-3 rounded-lg bg-amber-950/60 border border-amber-400/50 text-amber-100 text-[11px] leading-relaxed">
+                    <strong>Aviso de desarrollo:</strong> {MENSAJE_TARJETA_ADMIN_PENDIENTE}
+                  </div>
+                )}
                 <div className="flex items-center justify-end gap-2 pt-2 border-t border-amber-500/30">
                   <button
                     type="button"
@@ -208,6 +221,22 @@ export default function RegistrarMedioPagoModal({
                     <p className="text-[11px] text-cyan-300/80 font-mono mt-1">
                       {opcionFlujoActual.descripcion}
                     </p>
+                  )}
+                  {esCanalTarjeta && (
+                    <div
+                      role="alert"
+                      className="mt-2.5 p-3.5 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-200 text-xs leading-relaxed flex items-start gap-2.5"
+                    >
+                      <span className="text-base shrink-0">⚠️</span>
+                      <div>
+                        <p className="font-bold text-amber-300 mb-0.5">
+                          Canal de Tarjeta pendiente de desarrollo
+                        </p>
+                        <p className="text-[11px] text-amber-200/90">
+                          {MENSAJE_TARJETA_ADMIN_PENDIENTE}
+                        </p>
+                      </div>
+                    </div>
                   )}
                 </div>
 

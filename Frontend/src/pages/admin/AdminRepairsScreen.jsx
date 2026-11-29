@@ -521,22 +521,6 @@ export default function AdminRepairsScreen() {
                               />
                             </svg>
                           )}
-
-                          {/* Badge de Orden Flotante */}
-                          <div className="absolute top-2.5 left-2.5">
-                            <span className="px-2 py-0.5 rounded-lg bg-slate-950/80 backdrop-blur-md text-white font-mono text-[10px] font-bold border border-slate-700/60 shadow">
-                              #{rep.id_reparacion}
-                            </span>
-                          </div>
-
-                          {/* Token de Seguridad Flotante */}
-                          {rep.codigo_sec && (
-                            <div className="absolute top-2.5 right-2.5">
-                              <span className="px-2 py-0.5 rounded-lg bg-violet-950/80 backdrop-blur-md text-violet-300 font-mono text-[10px] font-semibold border border-violet-500/40 shadow">
-                                {rep.codigo_sec}
-                              </span>
-                            </div>
-                          )}
                         </div>
 
                         {/* Cuerpo de la Tarjeta */}

@@ -12,6 +12,7 @@ export default function CatalogStatusConfirmModal({
   currentStatus = true,
   entityTitle = 'Registro',
   implicationsText = '',
+  warningText = '',
   loading = false
 }) {
   if (!isOpen) return null;
@@ -68,10 +69,18 @@ export default function CatalogStatusConfirmModal({
                 </>
               ) : (
                 <>
-                  ¿Desea <strong className="text-cyan-300">reactivar</strong> este registro? Volverá a estar inmediatamente disponible en los selectores y formularios del sistema.
+                  ¿Desea <strong className="text-cyan-300">reactivar</strong> este registro?{' '}
+                  {implicationsText || 'Volverá a estar inmediatamente disponible en los selectores y formularios del sistema.'}
                 </>
               )}
             </p>
+
+            {warningText && (
+              <div className="p-3.5 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-200 text-xs leading-relaxed flex items-start gap-2.5">
+                <span className="text-base shrink-0">⚠️</span>
+                <span>{warningText}</span>
+              </div>
+            )}
 
             <div className="p-3 bg-slate-900/60 border border-slate-800 rounded-xl text-[11px] text-slate-400">
               <span className="font-semibold text-slate-300">Nota de Auditoría:</span> Esta acción no elimina datos físicos y queda registrada inmutablemente en el registro de auditoría.

@@ -2,9 +2,15 @@
 # BACKEND (Django & Python)
 # =========================
 backend/venv/
+Backend/venv/
 backend/__pycache__/
+Backend/__pycache__/
 backend/**/*.pyc
+Backend/**/*.pyc
 backend/.env
+Backend/.env
+Backend/backups/
+Backend/private_media/
 *.sqlite3
 Backend/Documentación/*
 

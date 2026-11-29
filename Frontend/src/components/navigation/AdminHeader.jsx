@@ -1,6 +1,7 @@
 import PropTypes from 'prop-types';
 import NotificationBell from './NotificationBell';
 import UserProfileDropdown from './UserProfileDropdown';
+import ThemeToggleSwitch from '../common/ThemeToggleSwitch';
 
 /**
  * Encabezado Unificado para todas las pantallas del Administrador.
@@ -66,12 +67,15 @@ export default function AdminHeader({
         </div>
       </div>
 
-      {/* Columna Derecha: Notificaciones + Perfil de Usuario (Exactamente 1 campanita) */}
+      {/* Columna Derecha: Tema + Notificaciones + Perfil de Usuario */}
       <div className="flex items-center gap-3 shrink-0">
         {showUserProfile ? (
           <UserProfileDropdown align="right" showNotificationBell={showNotificationBell} />
         ) : (
-          showNotificationBell && <NotificationBell />
+          <>
+            <ThemeToggleSwitch size="compact" />
+            {showNotificationBell && <NotificationBell />}
+          </>
         )}
       </div>
     </header>

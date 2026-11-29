@@ -1575,7 +1575,9 @@ export default function AsistenteClienteNoRegistradoModal({
                   ) : (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       {mediosPago.map((medio) => {
+                        const deshabilitado = Boolean(medio.deshabilitado);
                         const seleccionado =
+                          !deshabilitado &&
                           String(medio.id_mediopago) === String(idMedioSeleccionado);
                         const icono =
                           medio.tipoModal === TIPOS_MODAL_PAGO.MERCADOPAGO
@@ -1590,28 +1592,47 @@ export default function AsistenteClienteNoRegistradoModal({
                           <div
                             key={medio.id_mediopago}
                             role="button"
-                            tabIndex={0}
-                            onClick={() => setIdMedioSeleccionado(medio.id_mediopago)}
+                            tabIndex={deshabilitado ? -1 : 0}
+                            aria-disabled={deshabilitado}
+                            title={deshabilitado ? medio.motivoDeshabilitado : medio.nombre_medio_pago}
+                            onClick={() => {
+                              if (deshabilitado) return;
+                              setIdMedioSeleccionado(medio.id_mediopago);
+                            }}
                             onKeyDown={(e) => {
+                              if (deshabilitado) return;
                               if (e.key === 'Enter' || e.key === ' ') {
                                 e.preventDefault();
                                 setIdMedioSeleccionado(medio.id_mediopago);
                               }
                             }}
-                            className={`p-3 rounded-xl border transition-all cursor-pointer flex items-center justify-between gap-3 ${
-                              seleccionado
-                                ? 'bg-slate-900 border-[#06B6D4] ring-1 ring-[#06B6D4]/40'
-                                : 'bg-[#0F172A]/80 border-slate-800 hover:border-slate-700'
+                            className={`p-3 rounded-xl border transition-all flex items-center justify-between gap-3 ${
+                              deshabilitado
+                                ? 'bg-[#0F172A]/40 border-slate-800/60 opacity-60 cursor-not-allowed'
+                                : seleccionado
+                                ? 'bg-slate-900 border-[#06B6D4] ring-1 ring-[#06B6D4]/40 cursor-pointer'
+                                : 'bg-[#0F172A]/80 border-slate-800 hover:border-slate-700 cursor-pointer'
                             }`}
                           >
                             <div className="flex items-center gap-2.5 min-w-0">
                               <span className="text-xl">{icono}</span>
                               <div className="min-w-0">
-                                <p className="text-xs font-bold text-white truncate">
-                                  {medio.nombre_medio_pago}
-                                </p>
-                                <p className="text-[10px] text-slate-400 truncate">
-                                  {medio.etiquetaBadge}
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <p className="text-xs font-bold text-white truncate">
+                                    {medio.nombre_medio_pago}
+                                  </p>
+                                  {deshabilitado && medio.etiquetaEstadoBloqueo && (
+                                    <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 font-mono uppercase font-semibold">
+                                      {medio.etiquetaEstadoBloqueo}
+                                    </span>
+                                  )}
+                                </div>
+                                <p
+                                  className={`text-[10px] leading-snug ${
+                                    deshabilitado ? 'text-amber-300/90 mt-0.5' : 'text-slate-400 truncate'
+                                  }`}
+                                >
+                                  {deshabilitado ? medio.motivoDeshabilitado : medio.etiquetaBadge}
                                 </p>
                               </div>
                             </div>

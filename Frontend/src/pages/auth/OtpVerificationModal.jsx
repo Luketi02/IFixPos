@@ -130,8 +130,6 @@ const OtpVerificationModal = ({ isOpen, email, onClose, onSuccess }) => {
         codigo: finalCode
       });
 
-      console.log('Verificación exitosa:', response.data);
-
       // El backend devuelve tokens JWT (access y refresh) dentro de response.data.tokens o directo en response.data
       const tokens = response.data?.tokens || response.data;
       const accessToken = tokens?.access;

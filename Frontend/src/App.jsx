@@ -2,6 +2,7 @@ import { Suspense, lazy } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import { GoogleOAuthProvider } from '@react-oauth/google';
 import { AuthProvider } from './context/AuthContext';
+import { ThemeProvider } from './context/ThemeContext';
 import ProtectedRoute from './components/routes/ProtectedRoute';
 import OnboardingGuard from './components/routes/OnboardingGuard';
 import PublicRoute from './components/routes/PublicRoute';
@@ -107,7 +108,8 @@ function App() {
   return (
     <GoogleOAuthProvider clientId={GOOGLE_CLIENT_ID}>
       <AuthProvider>
-        <Router>
+        <ThemeProvider>
+          <Router>
           <SincronizadorTituloRuta />
           <SessionExpiredModal />
           <AccountConflictModal />
@@ -223,6 +225,7 @@ function App() {
             </Routes>
           </Suspense>
         </Router>
+        </ThemeProvider>
       </AuthProvider>
     </GoogleOAuthProvider>
   );

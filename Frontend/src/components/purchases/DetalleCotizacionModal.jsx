@@ -5,6 +5,7 @@ import useAuth from '../../context/useAuth';
 import EvaluarCotizacionModal from './EvaluarCotizacionModal';
 
 import { API_BASE_URL } from '../../config/api';
+import { validarUrlSegura } from '../../utils/htmlSanitizer';
 export default function DetalleCotizacionModal({
   isOpen,
   onClose,
@@ -305,15 +306,20 @@ export default function DetalleCotizacionModal({
                         )}
                         <div className="flex justify-between items-center pt-1.5 border-t border-slate-800">
                           <span className="text-slate-400">Presupuesto Formal (PDF):</span>
-                          {data?.archivo_adjunto ? (
+                          {data?.archivo_adjunto && validarUrlSegura(
+                            data.archivo_adjunto.startsWith('http')
+                              ? data.archivo_adjunto
+                              : `${API_BASE_URL}/media/${data.archivo_adjunto.replace(/^\/+/, '')}`,
+                            ''
+                          ) ? (
                             <a
-                              href={
+                              href={validarUrlSegura(
                                 data.archivo_adjunto.startsWith('http')
                                   ? data.archivo_adjunto
-                                  : `${API_BASE_URL}/media/${data.archivo_adjunto}`
-                              }
+                                  : `${API_BASE_URL}/media/${data.archivo_adjunto.replace(/^\/+/, '')}`
+                              )}
                               target="_blank"
-                              rel="noreferrer"
+                              rel="noopener noreferrer"
                               className="inline-flex items-center gap-1.5 text-xs text-cyan-400 hover:text-cyan-300 font-semibold underline decoration-cyan-500/50 hover:decoration-cyan-400"
                             >
                               <svg className="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">

@@ -244,8 +244,11 @@ export default function TarjetaPaymentModal({
           <form onSubmit={manejarConfirmacion} autoComplete="off" className="mt-4 space-y-4">
             {modalidad === 'FORMULARIO' ? (
               <>
-                {/* Vista previa visual de la tarjeta */}
-                <div className="p-4 rounded-xl bg-gradient-to-br from-violet-950/90 via-slate-900 to-cyan-950/80 border border-violet-500/30 shadow-inner space-y-3">
+                {/* Vista previa visual de la tarjeta (mantiene look físico oscuro en ambos temas) */}
+                <div
+                  data-preserve-contrast="true"
+                  className="p-4 rounded-xl bg-gradient-to-br from-violet-950/95 via-slate-900 to-cyan-950/90 border border-violet-500/35 shadow-inner space-y-3"
+                >
                   <div className="flex items-center justify-between">
                     <span className="text-[10px] font-mono uppercase tracking-widest text-violet-300">
                       {esCredito ? 'Crédito' : 'Débito / Crédito'}

@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import ThemeToggleSwitch from '../../components/common/ThemeToggleSwitch';
 import axios from 'axios';
 import { Link, useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -374,6 +375,9 @@ const RecoverPasswordScreen = () => {
         transition={{ duration: 0.35, ease: 'easeOut' }}
         className="w-full max-w-lg bg-[#1E293B] border border-slate-700/60 rounded-2xl p-6 sm:p-8 shadow-[0_10px_35px_rgba(0,0,0,0.4)] shadow-cyan-500/5 relative overflow-hidden"
       >
+        <div className="flex justify-end mb-2">
+          <ThemeToggleSwitch size="compact" />
+        </div>
         {/* Cabecera / Marca */}
         <div className="text-center mb-6">
           <div className="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-slate-900 border border-cyan-500/30 text-cyan-400 mb-3 shadow-[0_0_15px_rgba(6,182,212,0.15)]">

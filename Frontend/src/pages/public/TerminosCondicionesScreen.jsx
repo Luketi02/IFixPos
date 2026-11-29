@@ -1,5 +1,6 @@
 import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
+import ThemeToggleSwitch from '../../components/common/ThemeToggleSwitch';
 import logoEmpresa from '../../assets/img/itemLogoVentana.png';
 
 export default function TerminosCondicionesScreen() {
@@ -25,14 +26,17 @@ export default function TerminosCondicionesScreen() {
               </h1>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => window.history.length > 1 ? navigate(-1) : navigate('/tienda')}
-            className="self-start sm:self-center px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-xs font-semibold border border-slate-700 transition-colors flex items-center gap-2 cursor-pointer"
-          >
-            <span>←</span>
-            <span>Volver</span>
-          </button>
+          <div className="flex items-center gap-3 self-start sm:self-center">
+            <ThemeToggleSwitch size="compact" />
+            <button
+              type="button"
+              onClick={() => window.history.length > 1 ? navigate(-1) : navigate('/tienda')}
+              className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-xs font-semibold border border-slate-700 transition-colors flex items-center gap-2 cursor-pointer"
+            >
+              <span>←</span>
+              <span>Volver</span>
+            </button>
+          </div>
         </header>
 
         {/* Tarjeta de Resumen Legal */}

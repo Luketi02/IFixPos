@@ -30,4 +30,13 @@ class ModoMantenimientoMiddleware:
                     status=status.HTTP_503_SERVICE_UNAVAILABLE
                 )
 
-        return self.get_response(request)
+        response = self.get_response(request)
+        # Cabeceras de seguridad defensivas en todas las respuestas HTTP
+        response.setdefault('X-Content-Type-Options', 'nosniff')
+        response.setdefault('X-Frame-Options', 'DENY')
+        response.setdefault('Referrer-Policy', 'same-origin')
+        response.setdefault(
+            'Content-Security-Policy',
+            "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'"
+        )
+        return response

@@ -250,9 +250,9 @@ export default function AdminConfigScreen() {
   const handleProcessLogoFile = async (file) => {
     if (!file) return;
 
-    const validExtensions = ['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'];
+    const validExtensions = ['image/png', 'image/jpeg', 'image/webp'];
     if (!validExtensions.includes(file.type)) {
-      setServerError('Formato de imagen no permitido. Solo se aceptan archivos PNG, JPG, JPEG, WEBP o SVG.');
+      setServerError('Formato de imagen no permitido. Por seguridad solo se aceptan PNG, JPG, JPEG o WEBP.');
       return;
     }
     if (file.size > 5 * 1024 * 1024) {
@@ -2131,7 +2131,7 @@ export default function AdminConfigScreen() {
                         type="file"
                         ref={fileInputRef}
                         onChange={handleUploadLogo}
-                        accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                        accept="image/png,image/jpeg,image/webp"
                         className="hidden"
                       />
 

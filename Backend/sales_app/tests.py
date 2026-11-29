@@ -3858,6 +3858,132 @@ class EntregaComprasYMetricasTests(TestCase):
         self.assertGreaterEqual(res_rep.data['kpis_ventas']['ventas_entregadas'], 2)
 
 
+class RestriccionesCheckoutTarjetaYTransferenciaTests(TestCase):
+    """
+    Verifica las restricciones de negocio en checkouts virtuales:
+    - Tarjeta: bloqueada por encontrarse en fase de desarrollo.
+    - Transferencia: bloqueada en ventas virtuales (solo habilitada presencialmente).
+    """
+
+    def setUp(self):
+        self.client = APIClient()
+        self.rol_cliente, _ = RolUsuario.objects.get_or_create(
+            nombre_rol='Cliente',
+            defaults={'codigo': 'CLIENTE', 'descripcion': 'Cliente web'}
+        )
+        self.cliente = Usuario.objects.create(
+            email='cliente.restriccion.mp@ifixpos.com',
+            fecha_registro=timezone.now().date(),
+            id_rol=self.rol_cliente,
+            is_active=True
+        )
+        PerfilUsuario.objects.create(
+            id_usuario=self.cliente,
+            nombre='Sofía',
+            apellido='Prueba',
+            dni='36555444',
+            telefono='+5491166554433'
+        )
+        self.medio_tarjeta = MedioPago.objects.create(
+            codigo='TARJETA',
+            nombre_medio_pago='Tarjeta de Crédito',
+            tipo_flujo=MedioPago.FLUJO_TARJETA,
+            estado=True,
+            recargo=Decimal('10.00')
+        )
+        self.medio_transferencia = MedioPago.objects.create(
+            codigo='TRANSFERENCIA',
+            nombre_medio_pago='Transferencia Bancaria',
+            tipo_flujo=MedioPago.FLUJO_TRANSFERENCIA,
+            estado=True,
+            recargo=Decimal('0.00')
+        )
+        self.producto = Producto.objects.create(
+            nombre='Cable USB-C Reforzado Test',
+            descripcion='Accesorio para pruebas de checkout',
+            precio_venta=Decimal('9500.00'),
+            estado=True,
+            apto_venta=True,
+            apto_reparacion=False,
+            apto_consumible=False,
+            modulo_automatico=False
+        )
+        self.stock = Stock.objects.create(
+            id_producto=self.producto,
+            stock_minimo=1
+        )
+        MovimientoStock.objects.create(
+            id_stock=self.stock,
+            tipo_movimiento='ingreso',
+            cantidad=10,
+            fecha=timezone.now().date(),
+            motivo='Stock inicial pruebas restricción',
+            uso_taller=False
+        )
+        self.carrito = CarritoCompra.objects.create(
+            id_usuario=self.cliente,
+            fecha_creacion=timezone.now().date(),
+            estado='activo'
+        )
+        CarritoProducto.objects.create(
+            id_carrito=self.carrito,
+            id_producto=self.producto,
+            cantidad=1
+        )
+
+    def test_compra_virtual_bloquea_tarjeta_en_desarrollo(self):
+        self.client.force_authenticate(user=self.cliente)
+        res = self.client.post(
+            '/api/sales/compras/virtual/',
+            {
+                'metodo_entrega': 'RETIRO',
+                'metodo_pago': self.medio_tarjeta.id_mediopago
+            },
+            format='json'
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('desarrollo', str(res.data).lower())
+
+    def test_compra_virtual_bloquea_transferencia_solo_presencial(self):
+        self.client.force_authenticate(user=self.cliente)
+        res = self.client.post(
+            '/api/sales/compras/virtual/',
+            {
+                'metodo_entrega': 'RETIRO',
+                'metodo_pago': self.medio_transferencia.id_mediopago
+            },
+            format='json'
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('presencial', str(res.data).lower())
+
+    def test_compra_invitado_bloquea_tarjeta_y_transferencia(self):
+        payload_base = {
+            'items': [{'id_producto': self.producto.id_producto, 'cantidad': 1}],
+            'metodo_entrega': 'RETIRO',
+            'nombre_contacto': 'Visitante Test',
+            'email_contacto': 'visitante.restriccion@test.com',
+            'telefono_contacto': '+5491122334455',
+            'dni_contacto': '35111222'
+        }
+        res_t = self.client.post(
+            '/api/sales/compras/invitado/',
+            {**payload_base, 'metodo_pago': self.medio_tarjeta.id_mediopago},
+            format='json'
+        )
+        self.assertEqual(res_t.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('desarrollo', str(res_t.data).lower())
+
+        res_tr = self.client.post(
+            '/api/sales/compras/invitado/',
+            {**payload_base, 'metodo_pago': self.medio_transferencia.id_mediopago},
+            format='json'
+        )
+        self.assertEqual(res_tr.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('presencial', str(res_tr.data).lower())
+
+
+
 
 
 

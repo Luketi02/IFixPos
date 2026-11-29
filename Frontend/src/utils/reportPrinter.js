@@ -1,4 +1,9 @@
 import { API_BASE_URL } from '../config/api';
+import {
+  escapeHtml,
+  validarUrlImagenSegura,
+  sanitizarHtmlSeccion
+} from './htmlSanitizer';
 
 /**
  * Utilidad de Impresión y Exportación a PDF de Informes Ejecutivos (IFixPos ERP)
@@ -46,12 +51,13 @@ if (typeof window !== 'undefined') {
  */
 function sanitizarTextoSensible(valor) {
   if (valor === null || valor === undefined) return '';
-  return String(valor)
+  const textoLimpio = String(valor)
     .replace(/file:\/\/\/[^\s"'<>]+/gi, '[Ruta protegida]')
     .replace(/[A-Za-z]:\\(?:[^\\\s"'<>]+\\)+[^\\\s"'<>]*/g, '[Ruta interna omitida]')
     .replace(/https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?\/[^\s"'<>)]*/gi, '')
     .replace(/\/api\/[a-z0-9/_-]+/gi, '')
     .trim();
+  return escapeHtml(textoLimpio);
 }
 
 /**
@@ -123,12 +129,17 @@ function resolverDatosEmpresa(empresaParam) {
 
   let logoUrl = `${origin}/itemLogoVentana.svg`;
   if (src.imagenLocal && typeof src.imagenLocal === 'string' && src.imagenLocal !== 'S/N') {
+    let candidata = '';
     if (src.imagenLocal.startsWith('http') || src.imagenLocal.startsWith('data:')) {
-      logoUrl = src.imagenLocal;
+      candidata = src.imagenLocal;
     } else if (src.imagenLocal.startsWith('/media/')) {
-      logoUrl = `${API_BASE_URL}${src.imagenLocal}`;
+      candidata = `${API_BASE_URL}${src.imagenLocal}`;
     } else if (src.imagenLocal.startsWith('/')) {
-      logoUrl = `${origin}${src.imagenLocal}`;
+      candidata = `${origin}${src.imagenLocal}`;
+    }
+    const urlValidada = validarUrlImagenSegura(candidata, '');
+    if (urlValidada) {
+      logoUrl = urlValidada;
     }
   }
 
@@ -138,7 +149,7 @@ function resolverDatosEmpresa(empresaParam) {
     direccionLocal: sanitizarTextoSensible(direccionLocal),
     telefonoLocal: sanitizarTextoSensible(telefonoLocal),
     emailLocal: sanitizarTextoSensible(emailLocal),
-    logoUrl
+    logoUrl: escapeHtml(logoUrl)
   };
 }
 
@@ -238,7 +249,7 @@ export async function exportarInformePDF({
         <h3 style="font-size: 12.5px; font-weight: 800; text-transform: uppercase; color: #0f172a; border-bottom: 2px solid #cbd5e1; padding-bottom: 5px; margin-bottom: 10px;">
           ${sanitizarTextoSensible(s.titulo || '')}
         </h3>
-        <div>${s.contenidoHtml || ''}</div>
+        <div>${sanitizarHtmlSeccion(s.contenidoHtml || '')}</div>
       </div>
     `
     )

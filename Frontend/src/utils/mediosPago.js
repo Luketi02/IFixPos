@@ -16,6 +16,15 @@ export const TIPOS_MODAL_PAGO = Object.freeze({
   OTRO: 'OTRO'
 });
 
+export const MENSAJE_TARJETA_EN_DESARROLLO =
+  'El pago con tarjeta se encuentra en fase de desarrollo y se habilitará próximamente. Disculpe las molestias ocasionadas.';
+
+export const MENSAJE_TARJETA_ADMIN_PENDIENTE =
+  'Funcionalidad pendiente de desarrollo: el cobro con Tarjeta aún no está implementado. Aunque habilites este canal, permanecerá bloqueado para los clientes en los checkouts hasta que se complete su desarrollo.';
+
+export const MENSAJE_TRANSFERENCIA_SOLO_PRESENCIAL =
+  'La transferencia está habilitada únicamente para pagarse de forma presencial en sucursal.';
+
 export const OPCIONES_TIPO_FLUJO_MEDIO_PAGO = Object.freeze([
   {
     value: 'TRANSFERENCIA',
@@ -24,8 +33,8 @@ export const OPCIONES_TIPO_FLUJO_MEDIO_PAGO = Object.freeze([
   },
   {
     value: 'TARJETA',
-    label: 'Tarjeta de Débito / Crédito',
-    descripcion: 'Muestra el formulario de pago con tarjeta / terminal POS y recargo.'
+    label: 'Tarjeta de Débito / Crédito (Pendiente de desarrollo)',
+    descripcion: 'Funcionalidad pendiente de desarrollo: aún no está implementada para pagos de clientes.'
   },
   {
     value: 'EFECTIVO',
@@ -226,16 +235,42 @@ export function clasificarMedioPago(medio) {
 }
 
 /**
+ * Indica si un medio de pago corresponde al canal de cobro con Tarjeta.
+ * @param {Object|string} medio
+ * @returns {boolean}
+ */
+export function esMedioPagoTarjeta(medio) {
+  if (!medio) return false;
+  return clasificarMedioPago(medio).tipoModal === TIPOS_MODAL_PAGO.TARJETA;
+}
+
+/**
+ * Indica si un medio de pago corresponde a Transferencia Bancaria.
+ * @param {Object|string} medio
+ * @returns {boolean}
+ */
+export function esMedioPagoTransferencia(medio) {
+  if (!medio) return false;
+  return clasificarMedioPago(medio).tipoModal === TIPOS_MODAL_PAGO.TRANSFERENCIA;
+}
+
+/**
  * Filtra y enriquece la lista cruda de `GET /api/sales/medios-pago/`
  * conservando únicamente los medios de pago activos (`estado === true`)
- * y evaluando su disponibilidad según el método de entrega (`RETIRO` vs `ENVIO`).
+ * y evaluando su disponibilidad según el método de entrega (`RETIRO` vs `ENVIO`)
+ * y las restricciones vigentes de checkout (Tarjeta en desarrollo y Transferencia solo presencial en ventas virtuales).
  *
  * @param {Array} listaCruda - Respuesta del endpoint `/api/sales/medios-pago/`.
  * @param {Object} opciones
  * @param {string} [opciones.metodoEntrega='RETIRO'] - `'RETIRO'` | `'ENVIO'` | `'PRESENCIAL'`
+ * @param {boolean} [opciones.bloquearTarjeta=true] - Bloquea selección de Tarjeta por estar en desarrollo.
+ * @param {boolean} [opciones.bloquearTransferenciaVirtual=false] - Bloquea Transferencia en ventas virtuales.
  * @returns {Array} Lista de medios de pago enriquecidos con metadatos de UI y modal.
  */
-export function procesarMediosPagoActivos(listaCruda = [], { metodoEntrega = 'RETIRO' } = {}) {
+export function procesarMediosPagoActivos(
+  listaCruda = [],
+  { metodoEntrega = 'RETIRO', bloquearTarjeta = true, bloquearTransferenciaVirtual = false } = {}
+) {
   if (!Array.isArray(listaCruda)) return [];
 
   const entregaNorm = normalizarTextoMedioPago(metodoEntrega || 'RETIRO');
@@ -245,7 +280,31 @@ export function procesarMediosPagoActivos(listaCruda = [], { metodoEntrega = 'RE
     .filter((item) => item && Boolean(item.estado))
     .map((item) => {
       const clasificacion = clasificarMedioPago(item);
+      const bloqueadoTarjeta =
+        Boolean(bloquearTarjeta) && clasificacion.tipoModal === TIPOS_MODAL_PAGO.TARJETA;
+      const bloqueadoTransferencia =
+        Boolean(bloquearTransferenciaVirtual) &&
+        clasificacion.tipoModal === TIPOS_MODAL_PAGO.TRANSFERENCIA;
       const deshabilitadoPorEnvio = esEnvioDomicilio && !clasificacion.permiteEnvioDomicilio;
+
+      let deshabilitado = false;
+      let motivoDeshabilitado = null;
+      let etiquetaEstadoBloqueo = null;
+
+      if (bloqueadoTarjeta) {
+        deshabilitado = true;
+        motivoDeshabilitado = MENSAJE_TARJETA_EN_DESARROLLO;
+        etiquetaEstadoBloqueo = 'En desarrollo';
+      } else if (bloqueadoTransferencia) {
+        deshabilitado = true;
+        motivoDeshabilitado = MENSAJE_TRANSFERENCIA_SOLO_PRESENCIAL;
+        etiquetaEstadoBloqueo = 'Solo presencial';
+      } else if (deshabilitadoPorEnvio) {
+        deshabilitado = true;
+        motivoDeshabilitado =
+          'No disponible para envíos a domicilio (exclusivo para retiro o atención en sucursal).';
+        etiquetaEstadoBloqueo = 'Solo retiro';
+      }
 
       return {
         ...item,
@@ -255,10 +314,11 @@ export function procesarMediosPagoActivos(listaCruda = [], { metodoEntrega = 'RE
         recargo: Number(item.recargo || 0),
         estado: Boolean(item.estado),
         ...clasificacion,
-        deshabilitado: deshabilitadoPorEnvio,
-        motivoDeshabilitado: deshabilitadoPorEnvio
-          ? 'No disponible para envíos a domicilio (exclusivo para retiro o atención en sucursal).'
-          : null
+        bloqueadoPorDesarrollo: bloqueadoTarjeta,
+        bloqueadoSoloPresencial: bloqueadoTransferencia,
+        etiquetaEstadoBloqueo,
+        deshabilitado,
+        motivoDeshabilitado
       };
     });
 }

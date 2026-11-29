@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import useAuth from '../../context/useAuth';
 import { getDashboardPath } from '../../utils/roleRoutes';
+import ThemeToggleSwitch from '../../components/common/ThemeToggleSwitch';
 import logoEmpresa from '../../assets/img/itemLogoVentana.png';
 
 export default function WelcomeHomeScreen() {
@@ -37,6 +38,8 @@ export default function WelcomeHomeScreen() {
         </Link>
 
         <nav className="flex items-center gap-3 sm:gap-4">
+          <ThemeToggleSwitch size="compact" />
+
           <Link
             to="/tienda"
             className="text-xs font-semibold text-slate-300 hover:text-cyan-400 px-3 py-2 rounded-lg hover:bg-slate-800/60 transition-colors flex items-center gap-1.5"

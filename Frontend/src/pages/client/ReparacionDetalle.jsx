@@ -194,27 +194,29 @@ export default function ReparacionDetalle() {
   const mediosPagoDiagnostico = mediosPago.filter(
     (m) => m.tipoModal !== TIPOS_MODAL_PAGO.EFECTIVO
   );
+  const mediosPagoDiagnosticoHabilitados = mediosPagoDiagnostico.filter((m) => !m.deshabilitado);
+  const hayTarjetaEnDesarrollo = mediosPagoDiagnostico.some((m) => m.bloqueadoPorDesarrollo);
 
-  // Inicializar medio de pago para diagnóstico priorizando Mercado Pago o cualquier medio digital (nunca Efectivo)
+  // Inicializar medio de pago para diagnóstico priorizando Mercado Pago o cualquier medio digital habilitado
   useEffect(() => {
-    if (mediosPagoDiagnostico.length > 0) {
-      const existeEnLista = mediosPagoDiagnostico.some(
+    if (mediosPagoDiagnosticoHabilitados.length > 0) {
+      const existeEnLista = mediosPagoDiagnosticoHabilitados.some(
         (m) => String(m.id_mediopago) === String(idMedioDiagSeleccionado)
       );
       if (!idMedioDiagSeleccionado || !existeEnLista) {
         const preferido =
-          mediosPagoDiagnostico.find((m) => m.tipoModal === TIPOS_MODAL_PAGO.MERCADOPAGO) ||
-          mediosPagoDiagnostico[0];
+          mediosPagoDiagnosticoHabilitados.find((m) => m.tipoModal === TIPOS_MODAL_PAGO.MERCADOPAGO) ||
+          mediosPagoDiagnosticoHabilitados[0];
         if (preferido) {
           setIdMedioDiagSeleccionado(String(preferido.id_mediopago));
         }
       }
     }
-  }, [mediosPagoDiagnostico, idMedioDiagSeleccionado]);
+  }, [mediosPagoDiagnosticoHabilitados, idMedioDiagSeleccionado]);
 
   const medioDiagSeleccionado =
-    mediosPagoDiagnostico.find((m) => String(m.id_mediopago) === String(idMedioDiagSeleccionado)) ||
-    mediosPagoDiagnostico[0] ||
+    mediosPagoDiagnosticoHabilitados.find((m) => String(m.id_mediopago) === String(idMedioDiagSeleccionado)) ||
+    mediosPagoDiagnosticoHabilitados[0] ||
     null;
 
   // Abrir modal para abonar el diagnóstico inicial desde la plataforma
@@ -964,16 +966,24 @@ export default function ReparacionDetalle() {
                                           <option
                                             key={medio.id_mediopago}
                                             value={medio.id_mediopago}
+                                            disabled={Boolean(medio.deshabilitado)}
                                             className="text-slate-100 bg-slate-900"
                                           >
                                             {medio.nombre_medio_pago}
-                                            {Number(medio.recargo) > 0
+                                            {medio.bloqueadoPorDesarrollo
+                                              ? ' — En desarrollo (Próximamente)'
+                                              : Number(medio.recargo) > 0
                                               ? ` (+${Number(medio.recargo)}%)`
                                               : ''}
                                           </option>
                                         ))
                                       )}
                                     </select>
+                                    {hayTarjetaEnDesarrollo && (
+                                      <p className="text-[10px] text-amber-300/90 mt-1.5 leading-snug">
+                                        ⚠️ El pago con tarjeta se encuentra en fase de desarrollo y se habilitará próximamente. Disculpe las molestias ocasionadas.
+                                      </p>
+                                    )}
                                     {errorMediosPago && (
                                       <p className="text-[10px] text-rose-400 font-mono mt-1">
                                         {errorMediosPago}

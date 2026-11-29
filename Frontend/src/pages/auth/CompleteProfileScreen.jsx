@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import ThemeToggleSwitch from '../../components/common/ThemeToggleSwitch';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -213,6 +214,9 @@ const CompleteProfileScreen = () => {
       className="min-h-screen bg-[#0F172A] flex items-center justify-center p-4 sm:p-6 font-sans text-slate-100"
     >
       <div className="w-full max-w-2xl bg-[#1E293B] rounded-2xl shadow-2xl shadow-cyan-950/40 border border-slate-700/60 p-6 sm:p-10 relative overflow-hidden">
+        <div className="flex justify-end mb-2 relative z-10">
+          <ThemeToggleSwitch size="compact" />
+        </div>
         
         {/* Glow decorativo de fondo */}
         <div className="absolute -top-24 -right-24 w-60 h-60 bg-cyan-500/10 rounded-full blur-3xl pointer-events-none" />

@@ -45,12 +45,6 @@ class RealizarCompraInputSerializer(serializers.Serializer):
         help_text='Lista de identificadores de beneficios/cupones a canjear en la compra.'
     )
 
-    def validate_dni_contacto(self, value):
-        val = str(value).strip()
-        if not val or val.upper() == 'S/N':
-            raise serializers.ValidationError('Debe ingresar un DNI o CUIL válido para la facturación.')
-        return val
-
     def validate_metodo_pago(self, value):
         try:
             medio = MedioPago.objects.get(id_mediopago=value)
@@ -1313,6 +1307,29 @@ class RealizarCompraInvitadoInputSerializer(serializers.Serializer):
         required=False,
         allow_null=True
     )
+
+    def validate_nombre_contacto(self, value):
+        import re
+        limpio = str(value or '').strip()
+        if not limpio:
+            raise serializers.ValidationError('Debe indicar el nombre completo o razón social para el comprobante.')
+        if not re.match(r"^[a-zA-Z0-9áéíóúÁÉÍÓÚñÑüÜ\s\.'\-&,]+$", limpio):
+            raise serializers.ValidationError('El nombre de contacto contiene caracteres no permitidos.')
+        return limpio
+
+    def validate_telefono_contacto(self, value):
+        import re
+        limpio = str(value or '').strip()
+        if not re.match(r"^\+?[\d\s\-()]{6,25}$", limpio):
+            raise serializers.ValidationError('El formato del teléfono de contacto no es válido.')
+        return limpio
+
+    def validate_dni_contacto(self, value):
+        import re
+        limpio = str(value or '').strip()
+        if not re.match(r"^[\d\-]{6,20}$", limpio):
+            raise serializers.ValidationError('El DNI o CUIL debe contener solo dígitos y guiones válidos.')
+        return limpio
 
     def validate_metodo_pago(self, value):
         from sales_app.models import MedioPago

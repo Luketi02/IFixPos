@@ -1426,9 +1426,14 @@ class ProductoImagenesYDescuentosTests(TestCase):
         self.assertEqual(prod_cliente['motivo_descuento'], 'Descuento Cliente Frecuente')
 
     def test_subir_imagen_producto_exitoso(self):
+        import io
+        from PIL import Image
         from django.core.files.uploadedfile import SimpleUploadedFile
+
         self.client.force_authenticate(user=self.admin)
-        archivo_prueba = SimpleUploadedFile("modulo_pantalla.png", b"fake image bytes", content_type="image/png")
+        buf = io.BytesIO()
+        Image.new('RGB', (4, 4), color=(6, 182, 212)).save(buf, format='PNG')
+        archivo_prueba = SimpleUploadedFile("modulo_pantalla.png", buf.getvalue(), content_type="image/png")
 
         response = self.client.post(
             '/api/catalog/productos/subir-imagen/',
@@ -1439,6 +1444,18 @@ class ProductoImagenesYDescuentosTests(TestCase):
         self.assertIn('url_imagen', response.data)
         self.assertTrue(response.data['url_imagen'].startswith('/media/productos/prod_'))
         self.assertTrue(response.data['url_imagen'].endswith('.png'))
+
+    def test_subir_imagen_disfrazada_y_svg_rechazadas(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        self.client.force_authenticate(user=self.admin)
+        falso_png = SimpleUploadedFile("disfrazado.png", b"<script>alert(1)</script>", content_type="image/png")
+        res_falso = self.client.post('/api/catalog/productos/subir-imagen/', {'imagen': falso_png}, format='multipart')
+        self.assertEqual(res_falso.status_code, 400)
+
+        svg_malicioso = SimpleUploadedFile("logo.svg", b"<svg xmlns='http://www.w3.org/2000/svg'></svg>", content_type="image/svg+xml")
+        res_svg = self.client.post('/api/catalog/productos/subir-imagen/', {'imagen': svg_malicioso}, format='multipart')
+        self.assertEqual(res_svg.status_code, 400)
 
     def test_subir_imagen_producto_formato_invalido(self):
         from django.core.files.uploadedfile import SimpleUploadedFile

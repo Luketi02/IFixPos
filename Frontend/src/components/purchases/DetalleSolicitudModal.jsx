@@ -2,6 +2,7 @@ import { useState } from 'react';
 import PropTypes from 'prop-types';
 import { motion, AnimatePresence } from 'framer-motion';
 import DetalleCotizacionModal from './DetalleCotizacionModal';
+import { validarUrlSegura } from '../../utils/htmlSanitizer';
 
 export default function DetalleSolicitudModal({
   isOpen,
@@ -340,9 +341,9 @@ export default function DetalleSolicitudModal({
                               <span className="text-[11px] font-mono text-slate-400 block mb-0.5">
                                 Presupuesto Formal (PDF)
                               </span>
-                              {cot.archivo_adjunto ? (
+                              {cot.archivo_adjunto && validarUrlSegura(cot.archivo_adjunto, '') ? (
                                 <a
-                                  href={cot.archivo_adjunto}
+                                  href={validarUrlSegura(cot.archivo_adjunto)}
                                   target="_blank"
                                   rel="noopener noreferrer"
                                   className="text-cyan-400 hover:text-cyan-300 font-bold inline-flex items-center gap-1 text-xs"

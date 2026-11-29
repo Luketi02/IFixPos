@@ -3,6 +3,7 @@ import axios from 'axios';
 import { motion, AnimatePresence } from 'framer-motion';
 import useAuth from '../../context/useAuth';
 import UserProfileDropdown from '../../components/navigation/UserProfileDropdown';
+import ThemeToggleSwitch from '../../components/common/ThemeToggleSwitch';
 import AdminSidebar from '../../components/navigation/AdminSidebar';
 import { formatearNombreConInicial } from '../../utils/roleRoutes';
 import {
@@ -764,6 +765,7 @@ export default function ClientStoreScreen() {
                 <UserProfileDropdown align="right" />
               ) : (
                 <div className="flex items-center gap-2">
+                  <ThemeToggleSwitch size="compact" />
                   <Link
                     to="/login"
                     className="text-xs font-semibold text-slate-300 hover:text-white px-3 py-1.5 rounded-xl border border-slate-700 hover:bg-slate-800 transition-colors"

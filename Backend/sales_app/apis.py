@@ -1135,27 +1135,63 @@ class CancelarVentaVirtualApi(APIView):
                 },
                 status=status.HTTP_200_OK
             )
-        except ValidationError as e:
+        except DjangoValidationError as e:
             return Response(
                 {"error": e.messages if hasattr(e, 'messages') else str(e)},
                 status=status.HTTP_400_BAD_REQUEST
             )
 
 
+class BloquearAccesoDirectoFacturaApi(APIView):
+    """
+    Bloquea el acceso público directo a /media/facturas/* para impedir la descarga
+    anónima de comprobantes fiscales. Las facturas deben descargarse vía API autenticada.
+    """
+    permission_classes = [AllowAny]
+
+    def get(self, request, *args, **kwargs):
+        return Response(
+            {
+                "error": "El acceso directo a comprobantes fiscales está restringido. Utilice el endpoint autenticado de descarga.",
+                "codigo_error": "acceso_factura_restringido"
+            },
+            status=status.HTTP_403_FORBIDDEN
+        )
+
+
 class ConsultarCostoEnvioApi(APIView):
     """
     Endpoint para cotizar en tiempo real el costo de flete/envío según la configuración del sistema
     y la dirección de entrega seleccionada (Local, Regional o Nacional).
-    Permiso: AllowAny (accesible para clientes antes y durante el checkout).
+    Permiso: AllowAny (para id_ciudad); si se consulta por id_direccion exige autenticación y titularidad.
     """
     permission_classes = [AllowAny]
 
     def get(self, request):
         from sales_app.selectors import calcular_costo_envio_sistema
         from sales_app.serializers import CostoEnvioOutputSerializer
+        from geo_app.selectors import obtener_direccion_usuario
 
         id_dir_raw = request.query_params.get('id_direccion')
         id_dir = int(id_dir_raw) if id_dir_raw and id_dir_raw.isdigit() else None
+
+        if id_dir is not None:
+            usuario_req = getattr(request, 'user', None)
+            if not usuario_req or not getattr(usuario_req, 'is_authenticated', False):
+                return Response(
+                    {"error": "Debe iniciar sesión para cotizar utilizando una dirección guardada."},
+                    status=status.HTTP_401_UNAUTHORIZED
+                )
+            rol = getattr(usuario_req, 'id_rol', None) or getattr(usuario_req, 'rol', None)
+            codigo_rol = (getattr(rol, 'codigo', '') or '').upper()
+            if codigo_rol not in ('ADMIN', 'TECNICO'):
+                try:
+                    obtener_direccion_usuario(usuario_req, id_dir)
+                except Exception:
+                    return Response(
+                        {"error": "La dirección seleccionada no pertenece al usuario autenticado."},
+                        status=status.HTTP_403_FORBIDDEN
+                    )
 
         id_ciudad_raw = request.query_params.get('id_ciudad')
         id_ciudad = int(id_ciudad_raw) if id_ciudad_raw and id_ciudad_raw.isdigit() else None

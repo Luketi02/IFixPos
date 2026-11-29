@@ -510,9 +510,10 @@ class CopiaSeguridadOutputSerializer(serializers.Serializer):
     fecha_creacion = serializers.DateField(read_only=True)
     hora_creacion = serializers.SerializerMethodField()
     automatico = serializers.BooleanField(read_only=True)
-    ubicacion_archivo = serializers.CharField(read_only=True)
+    ubicacion_archivo = serializers.SerializerMethodField()
     nombre_archivo = serializers.SerializerMethodField()
     version = serializers.CharField(read_only=True)
+    checksum_sha256 = serializers.CharField(read_only=True, allow_null=True)
     id_usuario = serializers.IntegerField(source='id_usuario_id', read_only=True, allow_null=True)
     email_usuario = serializers.SerializerMethodField()
     nombre_usuario = serializers.SerializerMethodField()
@@ -522,6 +523,12 @@ class CopiaSeguridadOutputSerializer(serializers.Serializer):
     archivo_existe = serializers.SerializerMethodField()
     categoria_backup = serializers.SerializerMethodField()
     carpeta_relativa = serializers.SerializerMethodField()
+
+    def get_ubicacion_archivo(self, obj):
+        import os
+        carpeta = self.get_carpeta_relativa(obj)
+        nombre = os.path.basename(obj.ubicacion_archivo or '') if obj.ubicacion_archivo else ''
+        return f"{carpeta}{nombre}" if nombre else carpeta
 
     def get_hora_creacion(self, obj):
         import os

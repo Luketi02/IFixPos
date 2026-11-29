@@ -18,9 +18,11 @@ from django.contrib import admin
 from django.urls import path, include
 from django.conf import settings
 from django.conf.urls.static import static
+from sales_app.apis import BloquearAccesoDirectoFacturaApi
 
 urlpatterns = [
     path('admin/', admin.site.urls),
+    path('media/facturas/<path:ruta>', BloquearAccesoDirectoFacturaApi.as_view(), name='bloquear_media_facturas'),
     path('api/auth/', include('users_app.urls')),
     path('api/users/', include('users_app.urls')),
     path('api/core/', include('core_app.urls')),

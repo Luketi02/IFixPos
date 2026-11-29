@@ -204,16 +204,20 @@ export default function CheckoutDiagnosticoModal({
     }
   }, [token]);
 
-  // Procesar medios y excluir EFECTIVO (el cliente abona por plataforma)
+  // Procesar medios y excluir EFECTIVO (el cliente abona por plataforma) y bloquear Tarjeta en desarrollo
   const mediosPagoProcesados = useMemo(() => {
-    const todos = procesarMediosPagoActivos(mediosPago, { metodoEntrega: 'RETIRO' });
+    const todos = procesarMediosPagoActivos(mediosPago, {
+      metodoEntrega: 'RETIRO',
+      bloquearTarjeta: true
+    });
     return todos.filter((m) => m.tipoModal !== TIPOS_MODAL_PAGO.EFECTIVO);
   }, [mediosPago]);
 
   useEffect(() => {
-    if (mediosPagoProcesados.length > 0) {
+    const habilitados = mediosPagoProcesados.filter((m) => !m.deshabilitado);
+    if (habilitados.length > 0) {
       if (medioPagoInicial?.id_mediopago) {
-        const coincideInicial = mediosPagoProcesados.find(
+        const coincideInicial = habilitados.find(
           (m) => String(m.id_mediopago) === String(medioPagoInicial.id_mediopago)
         );
         if (coincideInicial) {
@@ -221,13 +225,15 @@ export default function CheckoutDiagnosticoModal({
           return;
         }
       }
-      const existe = mediosPagoProcesados.some((m) => m.id_mediopago === medioPagoSeleccionadoId);
-      if (!medioPagoSeleccionadoId || !existe) {
+      const existeHabilitado = habilitados.some((m) => m.id_mediopago === medioPagoSeleccionadoId);
+      if (!medioPagoSeleccionadoId || !existeHabilitado) {
         const mp =
-          mediosPagoProcesados.find((m) => m.tipoModal === TIPOS_MODAL_PAGO.MERCADOPAGO) ||
-          mediosPagoProcesados[0];
+          habilitados.find((m) => m.tipoModal === TIPOS_MODAL_PAGO.MERCADOPAGO) ||
+          habilitados[0];
         setMedioPagoSeleccionadoId(mp ? mp.id_mediopago : null);
       }
+    } else if (medioPagoSeleccionadoId !== null) {
+      setMedioPagoSeleccionadoId(null);
     }
   }, [mediosPagoProcesados, medioPagoSeleccionadoId, medioPagoInicial]);
 
@@ -989,7 +995,8 @@ export default function CheckoutDiagnosticoModal({
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {mediosPagoProcesados.map((medio) => {
-                    const seleccionado = medio.id_mediopago === medioPagoSeleccionadoId;
+                    const deshabilitado = Boolean(medio.deshabilitado);
+                    const seleccionado = !deshabilitado && medio.id_mediopago === medioPagoSeleccionadoId;
                     const nombre = medio.nombre_medio_pago || medio.nombre || 'Medio de Pago';
                     const esMP = medio.tipoModal === TIPOS_MODAL_PAGO.MERCADOPAGO;
                     const esTransferencia = medio.tipoModal === TIPOS_MODAL_PAGO.TRANSFERENCIA;
@@ -997,17 +1004,21 @@ export default function CheckoutDiagnosticoModal({
                     return (
                       <div
                         key={medio.id_mediopago}
+                        aria-disabled={deshabilitado}
                         onClick={() => {
+                          if (deshabilitado) return;
                           setMedioPagoSeleccionadoId(medio.id_mediopago);
                           setErrorMedioPago('');
                         }}
-                        title={nombre}
-                        className={`p-4 rounded-xl border transition-all flex items-center justify-between gap-3 cursor-pointer ${
-                          seleccionado
+                        title={deshabilitado ? medio.motivoDeshabilitado : nombre}
+                        className={`p-4 rounded-xl border transition-all flex items-center justify-between gap-3 ${
+                          deshabilitado
+                            ? 'bg-slate-900/30 border-slate-800/60 opacity-60 cursor-not-allowed'
+                            : seleccionado
                             ? esMP
-                              ? 'bg-sky-500/15 border-sky-400 shadow-lg shadow-sky-950/30'
-                              : 'bg-cyan-500/15 border-cyan-400 shadow-lg shadow-cyan-950/20'
-                            : 'bg-slate-900/60 border-slate-800 hover:border-slate-700'
+                              ? 'bg-sky-500/15 border-sky-400 shadow-lg shadow-sky-950/30 cursor-pointer'
+                              : 'bg-cyan-500/15 border-cyan-400 shadow-lg shadow-cyan-950/20 cursor-pointer'
+                            : 'bg-slate-900/60 border-slate-800 hover:border-slate-700 cursor-pointer'
                         }`}
                       >
                         <div className="flex items-center gap-3 min-w-0">
@@ -1043,15 +1054,26 @@ export default function CheckoutDiagnosticoModal({
                             )}
                           </div>
                           <div className="min-w-0">
-                            <div className="flex items-center gap-1.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
                               <p className="text-xs font-bold text-white capitalize truncate">{nombre}</p>
-                              {esMP && (
+                              {esMP && !deshabilitado && (
                                 <span className="text-[9px] px-1.5 py-0.2 rounded bg-sky-500/20 text-sky-300 border border-sky-500/30 font-mono uppercase font-semibold">
                                   ⚡ Automático
                                 </span>
                               )}
+                              {deshabilitado && medio.etiquetaEstadoBloqueo && (
+                                <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 font-mono uppercase font-semibold">
+                                  {medio.etiquetaEstadoBloqueo}
+                                </span>
+                              )}
                             </div>
-                            <p className="text-[11px] text-slate-400 truncate">{medio.descripcionCorta}</p>
+                            <p
+                              className={`text-[11px] leading-snug mt-0.5 ${
+                                deshabilitado ? 'text-amber-300/90' : 'text-slate-400 truncate'
+                              }`}
+                            >
+                              {deshabilitado ? medio.motivoDeshabilitado : medio.descripcionCorta}
+                            </p>
                           </div>
                         </div>
 

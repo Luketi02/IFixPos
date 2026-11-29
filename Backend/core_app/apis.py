@@ -368,18 +368,29 @@ class GenerarCopiaSeguridadApi(BaseBackupAdminApiView):
 class DescargarCopiaSeguridadApi(BaseBackupAdminApiView):
     """
     CU-22: Permite al Administrador descargar localmente el archivo físico del respaldo.
+    Audita obligatoriamente la descarga en LogSistema con dirección IP.
     """
     def get(self, request, id_backup: int):
         import os
         from django.http import FileResponse
         from rest_framework.exceptions import NotFound
         from core_app.selectors import obtener_copia_seguridad
+        from core_app.services import registrar_descarga_copia_seguridad
+        from core_app.security import extraer_metadata_http
 
         self._verificar_admin(request.user)
         copia = obtener_copia_seguridad(id_backup)
 
         if not os.path.exists(copia.ubicacion_archivo):
             raise NotFound("El archivo físico de respaldo no existe en el servidor.")
+
+        ip_origen, user_agent = extraer_metadata_http(request)
+        registrar_descarga_copia_seguridad(
+            usuario_admin=request.user,
+            copia=copia,
+            ip_origen=ip_origen,
+            user_agent=user_agent
+        )
 
         nombre_archivo = os.path.basename(copia.ubicacion_archivo)
         return FileResponse(
@@ -410,21 +421,27 @@ class SolicitarTokenRestauracionApi(BaseBackupAdminApiView):
 class RestaurarSistemaApi(BaseBackupAdminApiView):
     """
     CU-23: Ejecuta la reversión completa de la base de datos al estado del respaldo seleccionado.
-    Exige contraseña de administrador y validación de OTP en caché.
+    Exige contraseña de administrador y validación de OTP en caché (protegido con throttling OTP).
     Activa modo mantenimiento durante el proceso y requiere reinicio de sesión al culminar.
     """
+    throttle_scope = 'otp'
+
     def post(self, request, id_backup: int):
         self._verificar_admin(request.user)
         from core_app.serializers import RestaurarBackupInputSerializer
         from core_app.services import ejecutar_restauracion_sistema
+        from core_app.security import extraer_metadata_http
 
         serializer = RestaurarBackupInputSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
+        ip_origen, user_agent = extraer_metadata_http(request)
         resultado = ejecutar_restauracion_sistema(
             usuario_admin=request.user,
             id_backup=id_backup,
-            datos_validados=serializer.validated_data
+            datos_validados=serializer.validated_data,
+            ip_origen=ip_origen,
+            user_agent=user_agent
         )
 
         return Response(resultado, status=status.HTTP_200_OK)

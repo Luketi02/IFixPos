@@ -4,6 +4,8 @@ import { motion, AnimatePresence } from 'framer-motion';
 import axios from 'axios';
 
 import { API_BASE_URL } from '../../config/api';
+import ThemeToggleSwitch from '../../components/common/ThemeToggleSwitch';
+
 export default function PortalProveedorCotizarScreen() {
   const [searchParams] = useSearchParams();
   const routeParams = useParams();
@@ -316,8 +318,16 @@ export default function PortalProveedorCotizarScreen() {
       refPdf.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }
-    if (!archivoPdf.name.toLowerCase().endsWith('.pdf')) {
+    if (!archivoPdf.name.toLowerCase().endsWith('.pdf') || (archivoPdf.type && archivoPdf.type !== 'application/pdf')) {
       const msg = 'El archivo adjunto debe ser estrictamente un documento en formato PDF.';
+      nuevosErrores.archivoPdf = msg;
+      setErrorFormulario(msg);
+      setErroresCampos(nuevosErrores);
+      refPdf.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+    if (archivoPdf.size > 10 * 1024 * 1024) {
+      const msg = 'El documento PDF supera el tamaño máximo permitido de 10 MB.';
       nuevosErrores.archivoPdf = msg;
       setErrorFormulario(msg);
       setErroresCampos(nuevosErrores);
@@ -491,11 +501,14 @@ export default function PortalProveedorCotizarScreen() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-          <span className="text-xs font-mono text-slate-300 hidden sm:inline-block">
-            Conexión Encriptada Activa
-          </span>
+        <div className="flex items-center gap-3">
+          <ThemeToggleSwitch size="compact" />
+          <div className="flex items-center gap-2">
+            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+            <span className="text-xs font-mono text-slate-300 hidden sm:inline-block">
+              Conexión Encriptada Activa
+            </span>
+          </div>
         </div>
       </header>
 

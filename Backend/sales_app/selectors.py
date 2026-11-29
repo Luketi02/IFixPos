@@ -1511,17 +1511,23 @@ def obtener_factura_pdf_venta(*, id_venta: int, usuario: Any) -> Tuple[str, str]
         else:
             raise ValidationError("La orden de compra aún no registra un pago acreditado para emitir factura.")
 
-    # Verificar existencia del PDF físico
+    # Verificar existencia del PDF físico (directorio privado primero, fallback legacy en MEDIA_ROOT)
+    base_privada = getattr(settings, 'PRIVATE_MEDIA_ROOT', os.path.join(settings.BASE_DIR, 'private_media'))
     ruta_rel = pago.ruta_comprobante
     ruta_abs = None
     if ruta_rel:
         filename = os.path.basename(ruta_rel)
-        ruta_abs = os.path.join(settings.MEDIA_ROOT, 'facturas', filename)
+        candidato_privado = os.path.join(base_privada, 'facturas', filename)
+        candidato_legacy = os.path.join(settings.MEDIA_ROOT, 'facturas', filename)
+        if os.path.exists(candidato_privado):
+            ruta_abs = candidato_privado
+        elif os.path.exists(candidato_legacy):
+            ruta_abs = candidato_legacy
 
     if not ruta_abs or not os.path.exists(ruta_abs):
         ruta_rel = generar_comprobante_fiscal(pago, venta)
         filename = os.path.basename(ruta_rel)
-        ruta_abs = os.path.join(settings.MEDIA_ROOT, 'facturas', filename)
+        ruta_abs = os.path.join(base_privada, 'facturas', filename)
 
     codigo_doc = venta.codigo_sec or f"VTA-{venta.id_venta}"
     nombre_descarga = f"Factura_{codigo_doc}.pdf"

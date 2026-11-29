@@ -783,7 +783,9 @@ export default function IniciarReparacionModal({
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                   {mediosPago.map((medio) => {
+                    const deshabilitado = Boolean(medio.deshabilitado);
                     const seleccionado =
+                      !deshabilitado &&
                       String(medio.id_mediopago) === String(idMedioSeleccionado);
                     const icono =
                       medio.tipoModal === TIPOS_MODAL_PAGO.MERCADOPAGO
@@ -798,25 +800,41 @@ export default function IniciarReparacionModal({
                       <div
                         key={medio.id_mediopago}
                         role="button"
-                        tabIndex={0}
-                        onClick={() => setIdMedioSeleccionado(medio.id_mediopago)}
+                        tabIndex={deshabilitado ? -1 : 0}
+                        aria-disabled={deshabilitado}
+                        title={deshabilitado ? medio.motivoDeshabilitado : medio.nombre_medio_pago}
+                        onClick={() => {
+                          if (deshabilitado) return;
+                          setIdMedioSeleccionado(medio.id_mediopago);
+                        }}
                         onKeyDown={(e) => {
+                          if (deshabilitado) return;
                           if (e.key === 'Enter' || e.key === ' ') {
                             e.preventDefault();
                             setIdMedioSeleccionado(medio.id_mediopago);
                           }
                         }}
-                        className={`p-4 rounded-xl border-2 transition-all cursor-pointer select-none space-y-2 ${
-                          seleccionado
-                            ? 'bg-slate-900/90 border-[#06B6D4] shadow-[0_0_20px_rgba(6,182,212,0.22)]'
-                            : 'bg-slate-900/40 border-slate-800 hover:border-slate-700 opacity-85 hover:opacity-100'
+                        className={`p-4 rounded-xl border-2 transition-all select-none space-y-2 ${
+                          deshabilitado
+                            ? 'bg-slate-900/30 border-slate-800/70 opacity-60 cursor-not-allowed'
+                            : seleccionado
+                            ? 'bg-slate-900/90 border-[#06B6D4] shadow-[0_0_20px_rgba(6,182,212,0.22)] cursor-pointer'
+                            : 'bg-slate-900/40 border-slate-800 hover:border-slate-700 opacity-85 hover:opacity-100 cursor-pointer'
                         }`}
                       >
                         <div className="flex items-center justify-between">
                           <span className="text-2xl">{icono}</span>
                           <div className="flex items-center gap-2">
-                            <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-slate-800 text-cyan-300 border border-slate-700">
-                              {medio.etiquetaBadge}
+                            <span
+                              className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border ${
+                                deshabilitado
+                                  ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                                  : 'bg-slate-800 text-cyan-300 border-slate-700'
+                              }`}
+                            >
+                              {deshabilitado
+                                ? medio.etiquetaEstadoBloqueo || 'No disponible'
+                                : medio.etiquetaBadge}
                             </span>
                             <span
                               className={`w-4 h-4 rounded-full border-2 flex items-center justify-center ${
@@ -835,11 +853,17 @@ export default function IniciarReparacionModal({
                           <h5 className="text-sm font-bold text-white">
                             {medio.nombre_medio_pago}
                           </h5>
-                          <p className="text-[11px] text-slate-300 mt-1 leading-relaxed">
-                            {medio.descripcionCorta}
+                          <p
+                            className={`text-[11px] mt-1 leading-relaxed ${
+                              deshabilitado ? 'text-amber-300/90' : 'text-slate-300'
+                            }`}
+                          >
+                            {deshabilitado
+                              ? medio.motivoDeshabilitado
+                              : medio.descripcionCorta}
                           </p>
                         </div>
-                        {Number(medio.recargo) > 0 && (
+                        {!deshabilitado && Number(medio.recargo) > 0 && (
                           <div className="text-[10px] text-amber-300 font-medium bg-amber-500/10 px-2 py-1 rounded border border-amber-500/20">
                             Recargo financiero: {Number(medio.recargo)}%
                           </div>

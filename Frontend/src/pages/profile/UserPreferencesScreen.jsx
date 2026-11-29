@@ -3,14 +3,17 @@ import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { motion, AnimatePresence } from 'framer-motion';
 import useAuth from '../../context/useAuth';
+import useTheme from '../../context/useTheme';
 import { getDashboardPath } from '../../utils/roleRoutes';
 import UserProfileDropdown from '../../components/navigation/UserProfileDropdown';
+import ThemeToggleSwitch from '../../components/common/ThemeToggleSwitch';
 import CyberTooltip from '../../components/common/CyberTooltip';
 
 import { API_BASE_URL } from '../../config/api';
 export default function UserPreferencesScreen() {
   const navigate = useNavigate();
   const { user, token } = useAuth();
+  const { isDark, setTheme } = useTheme();
 
   // Estados de preferencias (PreferenciasUsuario)
   const [preferencias, setPreferencias] = useState({
@@ -65,12 +68,25 @@ export default function UserPreferencesScreen() {
     }
   }, [token]);
 
+  // Sincronizar el estado local con cambios hechos desde el switch del header
+  useEffect(() => {
+    setPreferencias((prev) =>
+      prev.modo_oscuro === isDark ? prev : { ...prev, modo_oscuro: isDark }
+    );
+  }, [isDark]);
+
   // Alternar valor booleano
   const handleToggle = (campo) => {
-    setPreferencias((prev) => ({
-      ...prev,
-      [campo]: !prev[campo]
-    }));
+    setPreferencias((prev) => {
+      const siguiente = !prev[campo];
+      if (campo === 'modo_oscuro') {
+        setTheme(siguiente ? 'dark' : 'light', { sincronizarBackend: false });
+      }
+      return {
+        ...prev,
+        [campo]: siguiente
+      };
+    });
   };
 
   // Guardar cambios en el backend
@@ -395,20 +411,19 @@ export default function UserPreferencesScreen() {
                   </div>
                   <div className="space-y-1">
                     <div className="flex items-center gap-2">
-                      <h3 className="text-sm font-bold text-white">Modo Oscuro (Cyber-Tech Dark)</h3>
+                      <h3 className="text-sm font-bold text-white">
+                        {preferencias.modo_oscuro ? 'Modo Oscuro (Cyber-Tech Dark)' : 'Modo Claro (Daylight)'}
+                      </h3>
                       <CyberTooltip
                         title="Tema Visual de Interfaz"
-                        text="Actualmente la plataforma utiliza el tema de alto contraste Cyber-Tech Dark Mode para optimizar la legibilidad y reducir la fatiga visual. La opción de Modo Claro global se incorporará en las próximas versiones."
+                        text="Podés alternar en cualquier momento entre Modo Oscuro y Modo Claro desde aquí o desde el switch Luna/Sol ubicado en la barra superior de todas las pantallas."
                       />
                       <span className="text-[10px] px-2 py-0.5 rounded-full font-mono bg-violet-500/20 text-violet-300 border border-violet-500/40">
-                        Por Defecto
+                        {preferencias.modo_oscuro ? 'Oscuro Activo' : 'Claro Activo'}
                       </span>
                     </div>
                     <p className="text-xs text-slate-400 leading-relaxed max-w-xl">
-                      Paleta Cyber-Tech optimizada para trabajo continuo, bajo consumo de pantalla y máxima nitidez en gráficos técnicos y comprobantes.
-                    </p>
-                    <p className="text-[11px] text-cyan-400/90 font-mono mt-1">
-                      💡 El modo claro se integrará próximamente en todo el sistema.
+                      Cambiá entre la paleta Cyber-Tech oscura y el modo claro de alto contraste en todas las pantallas, gráficos y modales del sistema.
                     </p>
                   </div>
                 </div>
@@ -417,22 +432,14 @@ export default function UserPreferencesScreen() {
                   <span className="text-xs text-slate-300 font-mono">
                     {preferencias.modo_oscuro ? 'Modo Oscuro' : 'Modo Claro'}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => handleToggle('modo_oscuro')}
-                    className={`w-12 h-6 rounded-full transition-colors relative p-0.5 border ${
-                      preferencias.modo_oscuro
-                        ? 'bg-violet-600 border-violet-400'
-                        : 'bg-slate-800 border-slate-700'
-                    }`}
-                    aria-label="Alternar modo visual"
-                  >
-                    <div
-                      className={`w-5 h-5 rounded-full bg-white transition-transform ${
-                        preferencias.modo_oscuro ? 'translate-x-6' : 'translate-x-0'
-                      }`}
-                    />
-                  </button>
+                  <ThemeToggleSwitch
+                    size="default"
+                    checked={!preferencias.modo_oscuro}
+                    onChange={(esClaro) => {
+                      setPreferencias((prev) => ({ ...prev, modo_oscuro: !esClaro }));
+                      setTheme(esClaro ? 'light' : 'dark', { sincronizarBackend: false });
+                    }}
+                  />
                 </div>
               </div>
             </div>

@@ -1,6 +1,8 @@
 import logging
 import secrets
 from datetime import date
+from html import escape as _h
+from xml.sax.saxutils import escape as _xml_esc
 from typing import Dict, Any, Optional, List, Tuple
 from decimal import Decimal
 from django.db import transaction
@@ -367,20 +369,20 @@ def generar_pdf_solicitud_cotizacion(
         elementos = [
             Paragraph(f"<b>SOLICITUD FORMAL DE COTIZACIÓN N° #{solicitud.id_solicitud}</b>", estilo_titulo),
             Paragraph(
-                f"Fecha de Emisión: <b>{fecha_emision_fmt}</b> | "
-                f"Departamento Emisor: <b>Administración General</b> ({correo_admin})",
+                f"Fecha de Emisión: <b>{_xml_esc(str(fecha_emision_fmt))}</b> | "
+                f"Departamento Emisor: <b>Administración General</b> ({_xml_esc(str(correo_admin))})",
                 estilo_normal
             ),
             Spacer(1, 12),
             Paragraph(
-                f"<b>EMPRESA SOLICITANTE:</b> {datos_local['nombreLocal']} | CUIT/CUIL: {datos_local['cuilLocal']}<br/>"
-                f"Dirección: {datos_local['direccionLocal']} | Tel: {datos_local['telefonoLocal']} | Email: {correo_admin}",
+                f"<b>EMPRESA SOLICITANTE:</b> {_xml_esc(str(datos_local['nombreLocal']))} | CUIT/CUIL: {_xml_esc(str(datos_local['cuilLocal']))}<br/>"
+                f"Dirección: {_xml_esc(str(datos_local['direccionLocal']))} | Tel: {_xml_esc(str(datos_local['telefonoLocal']))} | Email: {_xml_esc(str(correo_admin))}",
                 estilo_normal
             ),
             Spacer(1, 8),
             Paragraph(
-                f"<b>PROVEEDOR INVITADO:</b> {proveedor.nombre_proveedor} | CUIT: {proveedor.cuit_prov}<br/>"
-                f"Dirección: {dir_prov} | Tel: {proveedor.telefono or 'S/N'} | Email: {proveedor.correo or 'S/N'}",
+                f"<b>PROVEEDOR INVITADO:</b> {_xml_esc(str(proveedor.nombre_proveedor))} | CUIT: {_xml_esc(str(proveedor.cuit_prov))}<br/>"
+                f"Dirección: {_xml_esc(str(dir_prov))} | Tel: {_xml_esc(str(proveedor.telefono or 'S/N'))} | Email: {_xml_esc(str(proveedor.correo or 'S/N'))}",
                 estilo_normal
             ),
             Spacer(1, 14),
@@ -409,8 +411,8 @@ def generar_pdf_solicitud_cotizacion(
             cat_p = dets_cat[0].id_categoria.nombre if (dets_cat and dets_cat[0].id_categoria) else "General"
             filas.append([
                 Paragraph(str(idx), estilo_normal),
-                Paragraph(nombre_p, estilo_normal),
-                Paragraph(cat_p, estilo_normal),
+                Paragraph(_xml_esc(str(nombre_p)), estilo_normal),
+                Paragraph(_xml_esc(str(cat_p)), estilo_normal),
                 Paragraph(f"<b>{item.cantidad} u.</b>", estilo_normal),
             ])
 
@@ -428,15 +430,15 @@ def generar_pdf_solicitud_cotizacion(
         elementos.append(
             Paragraph(
                 f"<b>RESPUESTA EN LÍNEA:</b> Puede cargar sus precios, plazo de entrega y presupuesto PDF directamente desde "
-                f"nuestro Portal de Proveedores en: <font color='#0891B2'>{url_portal}</font>",
+                f"nuestro Portal de Proveedores en: <font color='#0891B2'>{_xml_esc(str(url_portal))}</font>",
                 estilo_normal
             )
         )
         elementos.append(Spacer(1, 20))
         elementos.append(
             Paragraph(
-                f"Documento oficial emitido por {datos_local['nombreLocal']} (CUIT: {datos_local['cuilLocal']}) • "
-                f"Administración General: {correo_admin} • Tel: {datos_local['telefonoLocal']}",
+                f"Documento oficial emitido por {_xml_esc(str(datos_local['nombreLocal']))} (CUIT: {_xml_esc(str(datos_local['cuilLocal']))}) • "
+                f"Administración General: {_xml_esc(str(correo_admin))} • Tel: {_xml_esc(str(datos_local['telefonoLocal']))}",
                 estilo_footer
             )
         )
@@ -498,10 +500,10 @@ def despachar_correo_cotizacion(*, cotizacion: Cotizacion, token_acceso: str) ->
             f"""
             <tr>
               <td style="padding: 8px 10px; border-bottom: 1px solid #e2e8f0; color: #0f172a; font-weight: 600;">
-                {it.id_producto.nombre if it.id_producto else f'Artículo #{it.id_producto_id}'}
+                {_h(str(it.id_producto.nombre if it.id_producto else f'Artículo #{it.id_producto_id}'))}
               </td>
               <td style="padding: 8px 10px; border-bottom: 1px solid #e2e8f0; color: #475569;">
-                {(list(it.id_producto.categorias_detalle.all())[0].id_categoria.nombre if (it.id_producto and list(it.id_producto.categorias_detalle.all())) else 'General')}
+                {_h(str(list(it.id_producto.categorias_detalle.all())[0].id_categoria.nombre if (it.id_producto and list(it.id_producto.categorias_detalle.all())) else 'General'))}
               </td>
               <td style="padding: 8px 10px; border-bottom: 1px solid #e2e8f0; text-align: center; font-weight: 700; color: #0891b2;">
                 {it.cantidad} u.
@@ -535,11 +537,11 @@ def despachar_correo_cotizacion(*, cotizacion: Cotizacion, token_acceso: str) ->
               Solicitud Formal de Cotización #{solicitud.id_solicitud}
             </h2>
             <p style="margin: 4px 0 0 0; color: #cbd5e1; font-size: 12px;">
-              {datos_local['nombreLocal']} • Emitida el {fecha_emision_fmt}
+              {_h(str(datos_local['nombreLocal']))} • Emitida el {_h(str(fecha_emision_fmt))}
             </p>
           </div>
           <div style="padding: 24px 26px; color: #1e293b; font-size: 13px; line-height: 1.6;">
-            <p style="margin-top: 0;">Estimado proveedor <strong>{prov.nombre_proveedor}</strong> (CUIT: <code>{prov.cuit_prov}</code>),</p>
+            <p style="margin-top: 0;">Estimado proveedor <strong>{_h(str(prov.nombre_proveedor))}</strong> (CUIT: <code>{_h(str(prov.cuit_prov))}</code>),</p>
             <p>
               Lo invitamos a cotizar los insumos detallados a continuación. Adjunto a este correo encontrará
               el <strong>documento oficial en formato PDF</strong> de la Solicitud de Cotización.
@@ -557,18 +559,18 @@ def despachar_correo_cotizacion(*, cotizacion: Cotizacion, token_acceso: str) ->
               </tbody>
             </table>
             <div style="text-align: center; margin: 24px 0;">
-              <a href="{url_portal}" style="display: inline-block; background: #06b6d4; color: #0f172a; text-decoration: none; font-weight: 800; padding: 12px 24px; border-radius: 8px; font-size: 13px;">
+              <a href="{_h(str(url_portal))}" style="display: inline-block; background: #06b6d4; color: #0f172a; text-decoration: none; font-weight: 800; padding: 12px 24px; border-radius: 8px; font-size: 13px;">
                 Responder Cotización en Portal Seguro →
               </a>
             </div>
             <p style="font-size: 11px; color: #64748b; background: #f8fafc; padding: 10px 12px; border-radius: 6px; border: 1px solid #e2e8f0;">
               Si el botón no abre automáticamente, copie y pegue este enlace en su navegador:<br/>
-              <span style="color: #0891b2; word-break: break-all;">{url_portal}</span>
+              <span style="color: #0891b2; word-break: break-all;">{_h(str(url_portal))}</span>
             </p>
           </div>
           <div style="background: #f8fafc; border-top: 1px solid #e2e8f0; padding: 14px 26px; font-size: 11px; color: #64748b;">
-            <strong>{datos_local['nombreLocal']}</strong> — Administración General<br/>
-            CUIT/CUIL: {datos_local['cuilLocal']} • {datos_local['direccionLocal']} • Tel: {datos_local['telefonoLocal']} • Email: {correo_admin}
+            <strong>{_h(str(datos_local['nombreLocal']))}</strong> — Administración General<br/>
+            CUIT/CUIL: {_h(str(datos_local['cuilLocal']))} • {_h(str(datos_local['direccionLocal']))} • Tel: {_h(str(datos_local['telefonoLocal']))} • Email: {_h(str(correo_admin))}
           </div>
         </div>
         """
@@ -971,11 +973,19 @@ def procesar_respuesta_cotizacion(
 
         if archivo:
             if hasattr(archivo, 'name') and hasattr(archivo, 'read'):
-                nombre_archivo = f"cotizaciones/presupuesto_{invitacion.id_invitacion}_{archivo.name}"
-                ruta_guardada = default_storage.save(nombre_archivo, archivo)
+                import uuid
+                from django.core.files.base import ContentFile
+                from core_app.selectors import obtener_tamano_maximo_archivo_bytes
+                from core_app.security import validar_pdf_seguro
+
+                bytes_pdf = validar_pdf_seguro(archivo, max_bytes=obtener_tamano_maximo_archivo_bytes())
+                nombre_archivo = f"cotizaciones/presupuesto_{invitacion.id_invitacion}_{uuid.uuid4().hex[:12]}.pdf"
+                ruta_guardada = default_storage.save(nombre_archivo, ContentFile(bytes_pdf))
                 cotizacion.archivo_adjunto = ruta_guardada
             elif isinstance(archivo, str):
-                cotizacion.archivo_adjunto = archivo
+                limpia = archivo.strip()
+                if limpia.startswith('/media/') or limpia.startswith('https://') or limpia.startswith('http://') or limpia.startswith('cotizaciones/'):
+                    cotizacion.archivo_adjunto = limpia
 
         cotizacion.tiempo_promesa = plazo_entrega
         cotizacion.fecha_validez = fecha_validez
@@ -1222,19 +1232,19 @@ def generar_pdf_orden_compra(orden: OrdenCompra) -> str:
             Paragraph(f"<b>ORDEN DE COMPRA OFICIAL N° #{orden.id_orden}</b>", estilo_titulo),
             Paragraph(
                 f"Fecha de Emisión: {orden.fecha_emision.strftime('%d/%m/%Y')} | "
-                f"Modalidad: <b>{orden.tipo_entrega_nombre}</b> | Departamento Emisor: <b>Administración General</b>",
+                f"Modalidad: <b>{_xml_esc(str(orden.tipo_entrega_nombre))}</b> | Departamento Emisor: <b>Administración General</b>",
                 estilo_normal
             ),
             Spacer(1, 12),
             Paragraph(
-                f"<b>COMPRADOR (LOCAL):</b> {datos_local['nombreLocal']} | CUIT/CUIL: {datos_local['cuilLocal']}<br/>"
-                f"Dirección: {datos_local['direccionLocal']} | Tel: {datos_local['telefonoLocal']} | Email: {correo_admin}",
+                f"<b>COMPRADOR (LOCAL):</b> {_xml_esc(str(datos_local['nombreLocal']))} | CUIT/CUIL: {_xml_esc(str(datos_local['cuilLocal']))}<br/>"
+                f"Dirección: {_xml_esc(str(datos_local['direccionLocal']))} | Tel: {_xml_esc(str(datos_local['telefonoLocal']))} | Email: {_xml_esc(str(correo_admin))}",
                 estilo_normal
             ),
             Spacer(1, 8),
             Paragraph(
-                f"<b>PROVEEDOR ADJUDICADO:</b> {prov.nombre_proveedor} | CUIT: {prov.cuit_prov}<br/>"
-                f"Dirección: {dir_prov} | Tel: {prov.telefono or 'S/N'} | Email: {prov.correo or 'S/N'}",
+                f"<b>PROVEEDOR ADJUDICADO:</b> {_xml_esc(str(prov.nombre_proveedor))} | CUIT: {_xml_esc(str(prov.cuit_prov))}<br/>"
+                f"Dirección: {_xml_esc(str(dir_prov))} | Tel: {_xml_esc(str(prov.telefono or 'S/N'))} | Email: {_xml_esc(str(prov.correo or 'S/N'))}",
                 estilo_normal
             ),
             Spacer(1, 14),
@@ -1251,7 +1261,7 @@ def generar_pdf_orden_compra(orden: OrdenCompra) -> str:
             sub = Decimal(str(det.cantidad)) * det.precio_unitario
             total_general += sub
             filas.append([
-                Paragraph(det.id_producto.nombre if det.id_producto else f"Producto #{det.id_producto_id}", estilo_normal),
+                Paragraph(_xml_esc(str(det.id_producto.nombre if det.id_producto else f"Producto #{det.id_producto_id}")), estilo_normal),
                 Paragraph(str(det.cantidad), estilo_normal),
                 Paragraph(f"$ {det.precio_unitario:,.2f}", estilo_normal),
                 Paragraph(f"$ {sub:,.2f}", estilo_normal),
@@ -1287,8 +1297,8 @@ def generar_pdf_orden_compra(orden: OrdenCompra) -> str:
         )
         elementos.append(
             Paragraph(
-                f"Documento oficial emitido por {datos_local['nombreLocal']} (CUIT: {datos_local['cuilLocal']}) • "
-                f"{datos_local['direccionLocal']} • Administración General: {correo_admin} / Tel: {datos_local['telefonoLocal']}",
+                f"Documento oficial emitido por {_xml_esc(str(datos_local['nombreLocal']))} (CUIT: {_xml_esc(str(datos_local['cuilLocal']))}) • "
+                f"{_xml_esc(str(datos_local['direccionLocal']))} • Administración General: {_xml_esc(str(correo_admin))} / Tel: {_xml_esc(str(datos_local['telefonoLocal']))}",
                 estilo_footer
             )
         )
@@ -1346,7 +1356,7 @@ def despachar_correo_orden_compra(orden: OrdenCompra, ruta_pdf_rel: Optional[str
             filas_html_list.append(
                 f"""
                 <tr>
-                  <td style="padding: 8px 10px; border-bottom: 1px solid #e2e8f0; color: #0f172a; font-weight: 600;">{nom_prod}</td>
+                  <td style="padding: 8px 10px; border-bottom: 1px solid #e2e8f0; color: #0f172a; font-weight: 600;">{_h(str(nom_prod))}</td>
                   <td style="padding: 8px 10px; border-bottom: 1px solid #e2e8f0; text-align: center; color: #334155;">{det.cantidad} u.</td>
                   <td style="padding: 8px 10px; border-bottom: 1px solid #e2e8f0; text-align: right; color: #334155; font-family: monospace;">${det.precio_unitario:,.2f}</td>
                   <td style="padding: 8px 10px; border-bottom: 1px solid #e2e8f0; text-align: right; color: #0f172a; font-weight: 700; font-family: monospace;">${sub:,.2f}</td>
@@ -1381,11 +1391,11 @@ def despachar_correo_orden_compra(orden: OrdenCompra, ruta_pdf_rel: Optional[str
               Orden de Compra Oficial N° #{orden.id_orden}
             </h2>
             <p style="margin: 4px 0 0 0; color: #cbd5e1; font-size: 12px;">
-              {datos_local['nombreLocal']} • Emitida el {fecha_emision_fmt} • Modalidad: <strong>{orden.tipo_entrega_nombre}</strong>
+              {_h(str(datos_local['nombreLocal']))} • Emitida el {_h(str(fecha_emision_fmt))} • Modalidad: <strong>{_h(str(orden.tipo_entrega_nombre))}</strong>
             </p>
           </div>
           <div style="padding: 24px 26px; color: #1e293b; font-size: 13px; line-height: 1.6;">
-            <p style="margin-top: 0;">Estimado proveedor <strong>{prov.nombre_proveedor}</strong> (CUIT: <code>{prov.cuit_prov}</code>),</p>
+            <p style="margin-top: 0;">Estimado proveedor <strong>{_h(str(prov.nombre_proveedor))}</strong> (CUIT: <code>{_h(str(prov.cuit_prov))}</code>),</p>
             <p>
               Le remitimos formalmente la <strong>Orden de Compra Oficial #{orden.id_orden}</strong> correspondiente a los
               artículos detallados a continuación. Adjunto a este correo encontrará el <strong>documento oficial en formato PDF</strong>.
@@ -1414,13 +1424,13 @@ def despachar_correo_orden_compra(orden: OrdenCompra, ruta_pdf_rel: Optional[str
               </tfoot>
             </table>
             <p style="font-size: 12px; color: #475569; background: #f8fafc; padding: 10px 12px; border-radius: 6px; border-left: 4px solid #8b5cf6;">
-              <strong>Modalidad de Entrega:</strong> {orden.tipo_entrega_nombre}.<br/>
+              <strong>Modalidad de Entrega:</strong> {_h(str(orden.tipo_entrega_nombre))}.<br/>
               Por favor adjuntar el remito comercial correspondiente al momento de la entrega para su recepción física en almacén.
             </p>
           </div>
           <div style="background: #f8fafc; border-top: 1px solid #e2e8f0; padding: 14px 26px; font-size: 11px; color: #64748b;">
-            <strong>{datos_local['nombreLocal']}</strong> — Administración General<br/>
-            CUIT/CUIL: {datos_local['cuilLocal']} • {datos_local['direccionLocal']} • Tel: {datos_local['telefonoLocal']} • Email: {correo_admin}
+            <strong>{_h(str(datos_local['nombreLocal']))}</strong> — Administración General<br/>
+            CUIT/CUIL: {_h(str(datos_local['cuilLocal']))} • {_h(str(datos_local['direccionLocal']))} • Tel: {_h(str(datos_local['telefonoLocal']))} • Email: {_h(str(correo_admin))}
           </div>
         </div>
         """

@@ -386,37 +386,34 @@ class ProductoSubirImagenApi(APIView):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        # Validar tamaño máximo según configuración del sistema (tamanoMaxArchivoMB)
-        from core_app.selectors import obtener_tamano_maximo_archivo_bytes, obtener_tamano_maximo_archivo_mb
-        max_tamano = obtener_tamano_maximo_archivo_bytes()
-        max_mb = obtener_tamano_maximo_archivo_mb()
-        if archivo.size > max_tamano:
-            return Response(
-                {"error": f"La imagen excede el tamaño máximo permitido de {max_mb} MB."},
-                status=status.HTTP_400_BAD_REQUEST
-            )
+        # Validación binaria estricta y re-codificación con Pillow (bloquea SVG y polyglots)
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        from core_app.selectors import (
+            obtener_tamano_maximo_archivo_bytes,
+            obtener_extensiones_permitidas_archivos
+        )
+        from core_app.security import validar_y_procesar_imagen_segura
 
-        # Validar extensión según parámetro centralizado del sistema
-        from core_app.selectors import obtener_extensiones_permitidas_archivos
-        nombre_original = archivo.name
-        ext = os.path.splitext(nombre_original)[1].lower()
-        extensiones_validas = list(obtener_extensiones_permitidas_archivos(solo_imagenes=True))
-        if ext not in extensiones_validas:
-            return Response(
-                {"error": f"Formato no válido. Extensiones permitidas: {', '.join(extensiones_validas)}."},
-                status=status.HTTP_400_BAD_REQUEST
+        nombre_original = os.path.basename(str(archivo.name))
+        try:
+            bytes_limpios, ext = validar_y_procesar_imagen_segura(
+                archivo,
+                max_bytes=obtener_tamano_maximo_archivo_bytes(),
+                extensiones_permitidas=set(obtener_extensiones_permitidas_archivos(solo_imagenes=True))
             )
+        except DjangoValidationError as exc:
+            msg = exc.messages[0] if hasattr(exc, 'messages') and exc.messages else str(exc)
+            return Response({"error": msg}, status=status.HTTP_400_BAD_REQUEST)
 
-        # Guardar archivo en MEDIA_ROOT/productos
+        # Guardar archivo re-codificado en MEDIA_ROOT/productos con nombre UUID
         directorio_destino = os.path.join(settings.MEDIA_ROOT, 'productos')
         os.makedirs(directorio_destino, exist_ok=True)
 
         nombre_seguro = f"prod_{uuid.uuid4().hex[:12]}{ext}"
         ruta_archivo = os.path.join(directorio_destino, nombre_seguro)
 
-        with open(ruta_archivo, 'wb+') as destino:
-            for chunk in archivo.chunks():
-                destino.write(chunk)
+        with open(ruta_archivo, 'wb') as destino:
+            destino.write(bytes_limpios)
 
         url_imagen = f"{settings.MEDIA_URL.rstrip('/')}/productos/{nombre_seguro}"
 

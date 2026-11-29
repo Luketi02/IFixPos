@@ -61,6 +61,10 @@ class Usuario(models.Model):
         default=True, 
         help_text='Indica si la cuenta del usuario está activa y verificada.'
     )
+    token_version = models.PositiveIntegerField(
+        default=1,
+        help_text='Versión de sesión JWT; se incrementa al cambiar contraseña para revocar tokens previos.'
+    )
 
     @property
     def is_authenticated(self):
@@ -192,6 +196,10 @@ class TokenSeguridad(models.Model):
         blank=True,
         help_text='Fecha y hora de desbloqueo por intentos.'
     )
+    intentos_fallidos = models.PositiveSmallIntegerField(
+        default=0,
+        help_text='Cantidad de intentos fallidos acumulados al validar el código OTP.'
+    )
     id_usuario = models.ForeignKey(
         Usuario,
         on_delete=models.CASCADE,
@@ -203,5 +211,48 @@ class TokenSeguridad(models.Model):
     class Meta:
         db_table = 'token_seguridad'
         ordering = ['-creado_en']
+
+
+class TokenRevocado(models.Model):
+    """
+    Lista negra persistente de JWT revocados en el servidor (logout y rotación de refresh tokens).
+    """
+    id_token_revocado = models.AutoField(
+        primary_key=True,
+        help_text='Identificador único del registro de token revocado.'
+    )
+    jti = models.CharField(
+        max_length=64,
+        unique=True,
+        db_index=True,
+        help_text='Identificador único (jti) del token JWT invalidado.'
+    )
+    tipo_token = models.CharField(
+        max_length=20,
+        default='refresh',
+        help_text='Tipo de token JWT revocado (access o refresh).'
+    )
+    expira_en = models.DateTimeField(
+        help_text='Fecha y hora de expiración original del token revocado.'
+    )
+    revocado_en = models.DateTimeField(
+        default=timezone.now,
+        help_text='Fecha y hora exacta de la revocación del token.'
+    )
+    id_usuario = models.ForeignKey(
+        Usuario,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        db_column='id_usuario',
+        related_name='tokens_revocados',
+        help_text='Usuario titular del token revocado.'
+    )
+
+    class Meta:
+        db_table = 'token_revocado'
+        indexes = [
+            models.Index(fields=['expira_en'], name='idx_token_rev_expira'),
+        ]
 
 

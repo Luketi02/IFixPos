@@ -6,6 +6,7 @@ import ReCAPTCHA from 'react-google-recaptcha';
 import { motion } from 'framer-motion';
 import useAuth from '../../context/useAuth';
 import { getDashboardPath } from '../../utils/roleRoutes';
+import ThemeToggleSwitch from '../../components/common/ThemeToggleSwitch';
 
 import { API_BASE_URL } from '../../config/api';
 import { obtenerRecaptchaSiteKey } from '../../config/recaptcha';
@@ -199,11 +200,11 @@ const LoginScreen = () => {
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.5 }}
-      className="min-h-screen bg-slate-900 flex items-center justify-center p-4 font-sans text-slate-50"
+      className="min-h-screen bg-[#0F172A] flex items-center justify-center p-4 font-sans text-slate-50"
     >
-      <div className="bg-slate-800 w-full max-w-md p-8 rounded-2xl shadow-[0_8px_30px_rgb(0,0,0,0.12)] shadow-cyan-500/10 border border-slate-700/50 transition-all duration-300 ease-in-out">
+      <div className="bg-[#1E293B] w-full max-w-md p-8 rounded-2xl shadow-[0_8px_30px_rgb(0,0,0,0.12)] shadow-cyan-500/10 border border-slate-700/50 transition-all duration-300 ease-in-out">
         
-        {/* Opción de Volver al Inicio */}
+        {/* Opción de Volver al Inicio + Selector de Tema */}
         <div className="flex items-center justify-between mb-6">
           <button
             type="button"
@@ -215,6 +216,7 @@ const LoginScreen = () => {
             </svg>
             <span>Volver al inicio</span>
           </button>
+          <ThemeToggleSwitch size="compact" />
         </div>
 
         <div className="text-center mb-8">

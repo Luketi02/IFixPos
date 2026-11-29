@@ -83,6 +83,17 @@ class LogSistema(models.Model):
         db_column='id_usuario',
         help_text='Identificador único del usuario.'
     )
+    ip_origen = models.GenericIPAddressField(
+        null=True,
+        blank=True,
+        help_text='Dirección IP de origen desde la cual se realizó la operación.'
+    )
+    user_agent = models.CharField(
+        max_length=255,
+        null=True,
+        blank=True,
+        help_text='Agente de usuario (navegador o cliente HTTP) asociado al evento.'
+    )
 
     class Meta:
         db_table = 'log_sistema'
@@ -167,6 +178,12 @@ class CopiaSeguridad(models.Model):
     version = models.CharField(
         max_length=50,
         help_text='Versión del sistema al momento del respaldo.'
+    )
+    checksum_sha256 = models.CharField(
+        max_length=64,
+        null=True,
+        blank=True,
+        help_text='Huella criptográfica SHA-256 para verificar la integridad del archivo de respaldo.'
     )
     id_usuario = models.ForeignKey(
         'users_app.Usuario',

@@ -20,7 +20,9 @@ import { procesarMediosPagoActivos, clasificarMedioPago } from '../utils/mediosP
 export function useMediosPagoActivos({
   habilitado = true,
   metodoEntrega = 'RETIRO',
-  tipoPreferidoInicial = null
+  tipoPreferidoInicial = null,
+  bloquearTarjeta = true,
+  bloquearTransferenciaVirtual = false
 } = {}) {
   const [listaCruda, setListaCruda] = useState([]);
   const [cargando, setCargando] = useState(false);
@@ -74,8 +76,13 @@ export function useMediosPagoActivos({
   }, [habilitado, cargarMediosPago]);
 
   const mediosPago = useMemo(
-    () => procesarMediosPagoActivos(listaCruda, { metodoEntrega }),
-    [listaCruda, metodoEntrega]
+    () =>
+      procesarMediosPagoActivos(listaCruda, {
+        metodoEntrega,
+        bloquearTarjeta,
+        bloquearTransferenciaVirtual
+      }),
+    [listaCruda, metodoEntrega, bloquearTarjeta, bloquearTransferenciaVirtual]
   );
 
   const mediosPagoHabilitados = useMemo(

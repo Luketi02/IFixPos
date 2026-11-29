@@ -11,6 +11,7 @@ from core_app.models import ConfiguracionSistema, Notificacion, CopiaSeguridad
 PREFIJO_CACHE_CONFIG = "cfg_sistema:"
 TTL_CACHE_CONFIG_SEGUNDOS = 60
 _CACHE_NO_EXISTE = "__CFG_NO_EXISTE__"
+_CLAVES_CONFIG_CACHEADAS: set[str] = set()
 
 
 def _construir_clave_cache_config(clave: str) -> str:
@@ -21,8 +22,22 @@ def _construir_clave_cache_config(clave: str) -> str:
 
 
 def invalidar_cache_configuracion(claves: Optional[list] = None) -> None:
-    """Invalida las claves indicadas (o limpia el caché de configuración) en ConfiguracionSistema."""
-    cache.clear()
+    """
+    Invalida de forma selectiva únicamente las claves de ConfiguracionSistema
+    sin usar cache.clear(), preservando intactos los bloqueos de login, throttling y OTPs activos.
+    """
+    if claves:
+        claves_a_borrar = []
+        for c in claves:
+            key = _construir_clave_cache_config(str(c))
+            claves_a_borrar.append(key)
+            _CLAVES_CONFIG_CACHEADAS.discard(key)
+        cache.delete_many(claves_a_borrar)
+        return
+
+    if _CLAVES_CONFIG_CACHEADAS:
+        cache.delete_many(list(_CLAVES_CONFIG_CACHEADAS))
+        _CLAVES_CONFIG_CACHEADAS.clear()
 
 
 @receiver((post_save, post_delete), sender=ConfiguracionSistema, dispatch_uid="invalidar_cache_cfg_sistema")
@@ -43,6 +58,7 @@ def _obtener_valor_crudo_configuracion(clave: str) -> Optional[str]:
         if config is not None:
             val = str(config.valor) if config.valor is not None else ""
             cache.set(cache_key, val, timeout=TTL_CACHE_CONFIG_SEGUNDOS)
+            _CLAVES_CONFIG_CACHEADAS.add(cache_key)
             return val
     except Exception:
         pass
@@ -60,11 +76,13 @@ def _obtener_valor_crudo_configuracion(clave: str) -> Optional[str]:
             )
             val_ret = str(nueva_cfg.valor) if nueva_cfg.valor is not None else val_defecto
             cache.set(cache_key, val_ret, timeout=TTL_CACHE_CONFIG_SEGUNDOS)
+            _CLAVES_CONFIG_CACHEADAS.add(cache_key)
             return val_ret
     except Exception:
         pass
 
     cache.set(cache_key, _CACHE_NO_EXISTE, timeout=TTL_CACHE_CONFIG_SEGUNDOS)
+    _CLAVES_CONFIG_CACHEADAS.add(cache_key)
     return None
 
 
@@ -151,8 +169,9 @@ def obtener_extensiones_permitidas_archivos(*, solo_imagenes: bool = False) -> t
         if p.strip()
     ]
     if solo_imagenes:
-         base = set(EXTENSIONES_IMAGEN_PERMITIDAS_DEFECTO) | {p for p in partes if p != '.pdf'}
-         return tuple(sorted(base))
+        from core_app.security import EXTENSIONES_IMAGEN_RASTER_SEGURAS
+        filtradas = {p for p in partes if p in EXTENSIONES_IMAGEN_RASTER_SEGURAS}
+        return tuple(sorted(filtradas)) if filtradas else tuple(sorted(EXTENSIONES_IMAGEN_RASTER_SEGURAS))
     return tuple(partes) if partes else EXTENSIONES_ARCHIVO_PERMITIDAS_DEFECTO
 
 def obtener_minutos_reserva_venta_pendiente() -> int:
@@ -403,12 +422,23 @@ def obtener_todas_las_configuraciones() -> dict:
         for config in configuraciones
         if config.clave is not None
     }
+    def _enmascarar_secreto(valor: Optional[str]) -> str:
+        raw = str(valor or '').strip()
+        if not raw or raw == 'S/N':
+            return 'S/N'
+        if len(raw) <= 6:
+            return '••••••••'
+        return f"••••••••{raw[-4:]}"
+
     if 'mpPublicKey' not in res or not res['mpPublicKey'] or res['mpPublicKey'] == 'S/N':
         res['mpPublicKey'] = getattr(settings, 'MERCADOPAGO_PUBLIC_KEY', '') or 'S/N'
     if 'mpAccessToken' not in res or not res['mpAccessToken'] or res['mpAccessToken'] == 'S/N':
         res['mpAccessToken'] = getattr(settings, 'MERCADOPAGO_ACCESS_TOKEN', '') or 'S/N'
     if 'mpWebhookSecret' not in res or not res['mpWebhookSecret'] or res['mpWebhookSecret'] == 'S/N':
         res['mpWebhookSecret'] = getattr(settings, 'MERCADOPAGO_WEBHOOK_SECRET', '') or 'S/N'
+
+    res['mpAccessToken'] = _enmascarar_secreto(res.get('mpAccessToken'))
+    res['mpWebhookSecret'] = _enmascarar_secreto(res.get('mpWebhookSecret'))
 
     return res
 
@@ -598,7 +628,7 @@ def obtener_estado_almacenamiento() -> dict:
     ultima_data = CopiaSeguridadOutputSerializer(ultima_copia).data if ultima_copia else None
 
     return {
-        "directorio": backup_dir,
+        "directorio": "backups/",
         "espacio_libre_mb": round(free_bytes / (1024 * 1024), 2),
         "espacio_libre_gb": round(free_bytes / (1024 * 1024 * 1024), 2),
         "espacio_total_gb": round(total_bytes / (1024 * 1024 * 1024), 2),

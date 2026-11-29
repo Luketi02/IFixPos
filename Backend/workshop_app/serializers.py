@@ -11,11 +11,26 @@ codigo_sec_validator = RegexValidator(
 
 class ImagenOArchivoField(serializers.Field):
     """
-    Campo flexible que admite tanto URLs o rutas en string como archivos binarios subidos en multipart/form-data.
+    Campo flexible que admite tanto URLs o rutas seguras en string como archivos binarios subidos en multipart/form-data.
     """
     def to_internal_value(self, data):
         if data is None or data == '' or data == 'null':
             return None
+        if isinstance(data, str):
+            limpia = data.strip()
+            if not limpia:
+                return None
+            if any(c in limpia for c in ('<', '>', '"', "'", '\n', '\r')) or limpia.startswith('//'):
+                raise serializers.ValidationError("La ruta de imagen contiene caracteres no permitidos.")
+            if not (
+                limpia.startswith('/media/')
+                or limpia.startswith('https://')
+                or limpia.startswith('http://')
+            ):
+                raise serializers.ValidationError(
+                    "La referencia de imagen debe ser un archivo válido o una URL segura (/media/ o http/https)."
+                )
+            return limpia
         return data
 
     def to_representation(self, value):
@@ -1094,9 +1109,25 @@ class ReparacionIniciadaOutputSerializer(serializers.Serializer):
 
 
 class ImagenRecepcionInputSerializer(serializers.Serializer):
-    """Entrada para fotos de respaldo físico de la recepción."""
-    imagen = serializers.CharField(required=True, allow_blank=False)
+    """Entrada para fotos de respaldo físico de la recepción (valida prefijo seguro, sin SVG)."""
+    imagen = serializers.CharField(required=True, allow_blank=False, max_length=7_500_000)
     descripcion = serializers.CharField(required=False, allow_blank=True, allow_null=True, max_length=255)
+
+    def validate_imagen(self, value):
+        limpia = str(value or '').strip()
+        if not limpia:
+            raise serializers.ValidationError("La imagen de recepción no puede estar vacía.")
+        if any(c in limpia for c in ('<', '>', '"', "'")):
+            raise serializers.ValidationError("La imagen de recepción contiene caracteres inválidos.")
+        # Aceptar rutas seguras (/media/, http/https) o data URI estrictamente raster (sin SVG)
+        if limpia.startswith('/media/') or limpia.startswith('https://') or limpia.startswith('http://'):
+            return limpia
+        import re
+        if re.match(r'^data:image/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=\s]+$', limpia, re.IGNORECASE):
+            return limpia
+        raise serializers.ValidationError(
+            "Formato de imagen no permitido en recepción. Use únicamente PNG, JPG, JPEG o WEBP."
+        )
 
 
 class ImagenRecepcionOutputSerializer(serializers.Serializer):
@@ -1147,7 +1178,8 @@ class RecepcionarDispositivoInputSerializer(serializers.Serializer):
     imagenes = serializers.ListField(
         child=ImagenRecepcionInputSerializer(),
         required=False,
-        default=list
+        default=list,
+        max_length=10
     )
 
     def to_internal_value(self, data):

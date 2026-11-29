@@ -64,8 +64,9 @@ export default function EditProfileScreen() {
   const procesarArchivoFoto = async (file) => {
     if (!file) return;
 
-    if (!file.type.startsWith('image/')) {
-      setServerError('El archivo debe ser una imagen válida (PNG, JPG o WEBP).');
+    const tiposPermitidos = ['image/png', 'image/jpeg', 'image/webp'];
+    if (!tiposPermitidos.includes(file.type)) {
+      setServerError('El archivo debe ser una imagen válida (PNG, JPG o WEBP). No se permiten SVG.');
       return;
     }
 

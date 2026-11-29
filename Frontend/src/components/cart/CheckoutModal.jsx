@@ -555,7 +555,12 @@ export default function CheckoutModal({
   }, [direcciones, direccionSeleccionadaId]);
 
   const mediosPagoProcesados = useMemo(
-    () => procesarMediosPagoActivos(mediosPago, { metodoEntrega }),
+    () =>
+      procesarMediosPagoActivos(mediosPago, {
+        metodoEntrega,
+        bloquearTarjeta: true,
+        bloquearTransferenciaVirtual: true
+      }),
     [mediosPago, metodoEntrega]
   );
 
@@ -1664,19 +1669,28 @@ export default function CheckoutModal({
                           )}
                         </div>
                         <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
                             <p className="text-xs font-bold text-white capitalize truncate">
                               {nombre}
                             </p>
-                            {esMP && (
+                            {esMP && !deshabilitado && (
                               <span className="text-[9px] px-1.5 py-0.2 rounded bg-sky-500/20 text-sky-300 border border-sky-500/30 font-mono uppercase font-semibold">
                                 ⚡ Automático
                               </span>
                             )}
+                            {deshabilitado && medio.etiquetaEstadoBloqueo && (
+                              <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 font-mono uppercase font-semibold">
+                                {medio.etiquetaEstadoBloqueo}
+                              </span>
+                            )}
                           </div>
-                          <p className="text-[11px] text-slate-400 truncate">
+                          <p
+                            className={`text-[11px] leading-snug mt-0.5 ${
+                              deshabilitado ? 'text-amber-300/90' : 'text-slate-400 truncate'
+                            }`}
+                          >
                             {deshabilitado
-                              ? 'No disponible para envíos a domicilio'
+                              ? medio.motivoDeshabilitado
                               : medio.descripcionCorta}
                           </p>
                         </div>

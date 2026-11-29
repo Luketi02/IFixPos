@@ -1,5 +1,6 @@
 from typing import Any
 from decimal import Decimal
+from html import escape as _h
 import os
 import logging
 import secrets
@@ -165,44 +166,61 @@ def evaluar_y_promover_catalogo_8_usos(*, modelo: ModeloDispositivo, usuario_eje
 
 
 def validar_imagen_dispositivo(archivo) -> None:
-    """Valida formato y peso de la imagen; lanza ValidationError con mensaje claro."""
+    """Valida formato, tamaño y contenido binario real (Pillow) de la imagen del dispositivo."""
     if not archivo or not hasattr(archivo, 'name'):
         return
 
-    from core_app.selectors import obtener_extensiones_permitidas_archivos
-    ext = os.path.splitext(archivo.name)[1].lower()
-    formatos_permitidos = list(obtener_extensiones_permitidas_archivos(solo_imagenes=True))
-    if ext not in formatos_permitidos:
-        raise ValidationError(f"Formato de imagen no permitido. Solo se admiten: {', '.join(formatos_permitidos)}")
+    from django.core.exceptions import ValidationError as DjangoValidationError
+    from core_app.selectors import (
+        obtener_extensiones_permitidas_archivos,
+        obtener_tamano_maximo_archivo_bytes
+    )
+    from core_app.security import validar_y_procesar_imagen_segura
 
-    from core_app.selectors import obtener_tamano_maximo_archivo_bytes, obtener_tamano_maximo_archivo_mb
-    max_bytes = obtener_tamano_maximo_archivo_bytes()
-    max_mb = obtener_tamano_maximo_archivo_mb()
-    if hasattr(archivo, 'size') and archivo.size > max_bytes:
-        raise ValidationError(f"El archivo de imagen supera el tamaño máximo permitido de {max_mb} MB.")
+    try:
+        validar_y_procesar_imagen_segura(
+            archivo,
+            max_bytes=obtener_tamano_maximo_archivo_bytes(),
+            extensiones_permitidas=set(obtener_extensiones_permitidas_archivos(solo_imagenes=True))
+        )
+    except DjangoValidationError as exc:
+        msg = exc.messages[0] if hasattr(exc, 'messages') and exc.messages else str(exc)
+        raise ValidationError(msg)
 
 
 def guardar_archivo_imagen_dispositivo(*, archivo, id_propietario: int) -> str:
     """
-    Valida y guarda un archivo binario de imagen para el dispositivo en MEDIA_ROOT/dispositivos.
-    Retorna la URL relativa al archivo guardado.
+    Valida binariamente y re-codifica con Pillow la imagen del dispositivo antes de guardarla
+    en MEDIA_ROOT/dispositivos con nombre UUID seguro.
     """
     if not archivo:
         return None
 
-    validar_imagen_dispositivo(archivo)
-    ext = os.path.splitext(archivo.name)[1].lower()
+    from django.core.exceptions import ValidationError as DjangoValidationError
+    from core_app.selectors import (
+        obtener_extensiones_permitidas_archivos,
+        obtener_tamano_maximo_archivo_bytes
+    )
+    from core_app.security import validar_y_procesar_imagen_segura
+
+    try:
+        bytes_limpios, ext = validar_y_procesar_imagen_segura(
+            archivo,
+            max_bytes=obtener_tamano_maximo_archivo_bytes(),
+            extensiones_permitidas=set(obtener_extensiones_permitidas_archivos(solo_imagenes=True))
+        )
+    except DjangoValidationError as exc:
+        msg = exc.messages[0] if hasattr(exc, 'messages') and exc.messages else str(exc)
+        raise ValidationError(msg)
 
     carpeta_destino = os.path.join(settings.MEDIA_ROOT, 'dispositivos')
     os.makedirs(carpeta_destino, exist_ok=True)
 
-    timestamp = int(django_timezone.now().timestamp())
-    nombre_archivo = f"disp_u{id_propietario}_{timestamp}{ext}"
+    nombre_archivo = f"disp_u{id_propietario}_{uuid.uuid4().hex[:12]}{ext}"
     ruta_completa = os.path.join(carpeta_destino, nombre_archivo)
 
-    with open(ruta_completa, 'wb+') as destino:
-        for chunk in archivo.chunks():
-            destino.write(chunk)
+    with open(ruta_completa, 'wb') as destino:
+        destino.write(bytes_limpios)
 
     return f"/media/dispositivos/{nombre_archivo}"
 
@@ -567,22 +585,22 @@ def generar_y_enviar_remito_ingreso(reparacion: Reparacion) -> None:
 
         cuerpo_html = (
             f"<div style='font-family: Arial, sans-serif; max-width: 600px; margin: auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 8px;'>"
-            f"<h2 style='color: #06b6d4;'>IFixPos - Orden de Servicio ({nombre_marca} {nombre_modelo})</h2>"
-            f"<p>Estimado/a <strong>{nombre_cliente}</strong>,</p>"
+            f"<h2 style='color: #06b6d4;'>IFixPos - Orden de Servicio ({_h(str(nombre_marca))} {_h(str(nombre_modelo))})</h2>"
+            f"<p>Estimado/a <strong>{_h(str(nombre_cliente))}</strong>,</p>"
             f"<p>Confirmamos la apertura del servicio técnico para su dispositivo:</p>"
             f"<table style='width: 100%; border-collapse: collapse; margin-bottom: 20px;'>"
-            f"<tr><td style='padding: 8px; border-bottom: 1px solid #eee;'><strong>Equipo:</strong></td><td style='padding: 8px; border-bottom: 1px solid #eee;'>{nombre_tipo} {nombre_marca} {nombre_modelo}</td></tr>"
-            f"<tr><td style='padding: 8px; border-bottom: 1px solid #eee;'><strong>N. Serie:</strong></td><td style='padding: 8px; border-bottom: 1px solid #eee;'>{dispositivo.numero_serie or 'Sin registrar'}</td></tr>"
-            f"<tr><td style='padding: 8px; border-bottom: 1px solid #eee;'><strong>Estado:</strong></td><td style='padding: 8px; border-bottom: 1px solid #eee;'>{reparacion.etapa}</td></tr>"
-            f"<tr><td style='padding: 8px; border-bottom: 1px solid #eee;'><strong>Código de Seguridad:</strong></td><td style='padding: 8px; border-bottom: 1px solid #eee;'><span style='background: #e0f2fe; color: #0369a1; padding: 4px 8px; border-radius: 4px; font-weight: bold;'>{reparacion.codigo_sec}</span></td></tr>"
-            f"<tr><td style='padding: 8px; border-bottom: 1px solid #eee;'><strong>Descripción:</strong></td><td style='padding: 8px; border-bottom: 1px solid #eee;'>{reparacion.desc_cliente}</td></tr>"
+            f"<tr><td style='padding: 8px; border-bottom: 1px solid #eee;'><strong>Equipo:</strong></td><td style='padding: 8px; border-bottom: 1px solid #eee;'>{_h(str(nombre_tipo))} {_h(str(nombre_marca))} {_h(str(nombre_modelo))}</td></tr>"
+            f"<tr><td style='padding: 8px; border-bottom: 1px solid #eee;'><strong>N. Serie:</strong></td><td style='padding: 8px; border-bottom: 1px solid #eee;'>{_h(str(dispositivo.numero_serie or 'Sin registrar'))}</td></tr>"
+            f"<tr><td style='padding: 8px; border-bottom: 1px solid #eee;'><strong>Estado:</strong></td><td style='padding: 8px; border-bottom: 1px solid #eee;'>{_h(str(reparacion.etapa))}</td></tr>"
+            f"<tr><td style='padding: 8px; border-bottom: 1px solid #eee;'><strong>Código de Seguridad:</strong></td><td style='padding: 8px; border-bottom: 1px solid #eee;'><span style='background: #e0f2fe; color: #0369a1; padding: 4px 8px; border-radius: 4px; font-weight: bold;'>{_h(str(reparacion.codigo_sec))}</span></td></tr>"
+            f"<tr><td style='padding: 8px; border-bottom: 1px solid #eee;'><strong>Descripción:</strong></td><td style='padding: 8px; border-bottom: 1px solid #eee;'>{_h(str(reparacion.desc_cliente or ''))}</td></tr>"
             f"{indicacion_pago_html}"
             f"</table>"
-            f"<p style='color: #64748b; font-size: 13px;'>Presente su código de seguridad '{reparacion.codigo_sec}' en el mostrador físico del taller al entregar su equipo.</p>"
+            f"<p style='color: #64748b; font-size: 13px;'>Presente su código de seguridad '{_h(str(reparacion.codigo_sec))}' en el mostrador físico del taller al entregar su equipo.</p>"
             f"<div style='margin: 24px 0; text-align: center;'>"
-            f"<a href='{url_reparacion}' style='background-color: #06b6d4; color: #0f172a; padding: 12px 24px; border-radius: 8px; font-weight: bold; text-decoration: none; display: inline-block; font-size: 14px;'>Ver Reparación y Seguimiento</a>"
+            f"<a href='{_h(str(url_reparacion))}' style='background-color: #06b6d4; color: #0f172a; padding: 12px 24px; border-radius: 8px; font-weight: bold; text-decoration: none; display: inline-block; font-size: 14px;'>Ver Reparación y Seguimiento</a>"
             f"</div>"
-            f"<p style='color: #64748b; font-size: 12px; text-align: center;'>Enlace directo: <a href='{url_reparacion}' style='color: #06b6d4;'>{url_reparacion}</a></p>"
+            f"<p style='color: #64748b; font-size: 12px; text-align: center;'>Enlace directo: <a href='{_h(str(url_reparacion))}' style='color: #06b6d4;'>{_h(str(url_reparacion))}</a></p>"
             f"</div>"
         )
 
@@ -729,6 +747,14 @@ def iniciar_reparacion(
         )
         medio_obj = MedioPago.objects.filter(codigo=codigo_deducido).first()
 
+    from sales_app.services import validar_medio_pago_no_tarjeta
+    validar_medio_pago_no_tarjeta(medio_obj)
+    if medio_obj is None and any(k in medio_pago_upper for k in ('TARJETA', 'DEBITO', 'DÉBITO', 'CREDITO', 'CRÉDITO')):
+        raise ValidationError(
+            "El pago con tarjeta se encuentra en fase de desarrollo y se habilitará próximamente. "
+            "Disculpe las molestias ocasionadas."
+        )
+
     es_canal_online = (
         medio_pago_upper in ['MERCADOPAGO', 'MP', 'QR', 'ONLINE', 'TRANSFERENCIA']
         or (medio_obj and (medio_obj.codigo or '').upper() in [CodigoMedioPago.MERCADO_PAGO, CodigoMedioPago.TRANSFERENCIA])
@@ -850,20 +876,20 @@ def generar_y_enviar_comprobante_recepcion(reparacion: Reparacion, observaciones
         cuerpo_html = (
             f"<div style='font-family: Arial, sans-serif; max-width: 600px; margin: auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 8px;'>"
             f"<h2 style='color: #06b6d4;'>IFixPos - Comprobante de Recepción Física</h2>"
-            f"<p>Estimado/a <strong>{nombre_cliente}</strong>,</p>"
+            f"<p>Estimado/a <strong>{_h(str(nombre_cliente))}</strong>,</p>"
             f"<p>Su equipo ha sido recibido en el mostrador del taller y ha pasado a la etapa de <strong>Esperando Diagnóstico</strong>:</p>"
             f"<table style='width: 100%; border-collapse: collapse; margin-bottom: 20px;'>"
-            f"<tr><td style='padding: 8px; border-bottom: 1px solid #eee;'><strong>Código de Servicio:</strong></td><td style='padding: 8px; border-bottom: 1px solid #eee;'>{reparacion.codigo_sec}</td></tr>"
-            f"<tr><td style='padding: 8px; border-bottom: 1px solid #eee;'><strong>Equipo:</strong></td><td style='padding: 8px; border-bottom: 1px solid #eee;'>{nombre_tipo} {nombre_marca} {nombre_modelo}</td></tr>"
-            f"<tr><td style='padding: 8px; border-bottom: 1px solid #eee;'><strong>N. Serie:</strong></td><td style='padding: 8px; border-bottom: 1px solid #eee;'>{dispositivo.numero_serie or 'Sin registrar'}</td></tr>"
-            f"<tr><td style='padding: 8px; border-bottom: 1px solid #eee;'><strong>Estado Físico / Estético:</strong></td><td style='padding: 8px; border-bottom: 1px solid #eee;'>{obs_texto}</td></tr>"
-            f"<tr><td style='padding: 8px; border-bottom: 1px solid #eee;'><strong>Falla Informada:</strong></td><td style='padding: 8px; border-bottom: 1px solid #eee;'>{reparacion.desc_cliente}</td></tr>"
+            f"<tr><td style='padding: 8px; border-bottom: 1px solid #eee;'><strong>Código de Servicio:</strong></td><td style='padding: 8px; border-bottom: 1px solid #eee;'>{_h(str(reparacion.codigo_sec))}</td></tr>"
+            f"<tr><td style='padding: 8px; border-bottom: 1px solid #eee;'><strong>Equipo:</strong></td><td style='padding: 8px; border-bottom: 1px solid #eee;'>{_h(str(nombre_tipo))} {_h(str(nombre_marca))} {_h(str(nombre_modelo))}</td></tr>"
+            f"<tr><td style='padding: 8px; border-bottom: 1px solid #eee;'><strong>N. Serie:</strong></td><td style='padding: 8px; border-bottom: 1px solid #eee;'>{_h(str(dispositivo.numero_serie or 'Sin registrar'))}</td></tr>"
+            f"<tr><td style='padding: 8px; border-bottom: 1px solid #eee;'><strong>Estado Físico / Estético:</strong></td><td style='padding: 8px; border-bottom: 1px solid #eee;'>{_h(str(obs_texto or ''))}</td></tr>"
+            f"<tr><td style='padding: 8px; border-bottom: 1px solid #eee;'><strong>Falla Informada:</strong></td><td style='padding: 8px; border-bottom: 1px solid #eee;'>{_h(str(reparacion.desc_cliente or ''))}</td></tr>"
             f"</table>"
             f"<p style='color: #64748b; font-size: 13px;'>Este comprobante certifica la tenencia física del equipo y su condición estética al ingreso.</p>"
             f"<div style='margin: 24px 0; text-align: center;'>"
-            f"<a href='{url_reparacion}' style='background-color: #06b6d4; color: #0f172a; padding: 12px 24px; border-radius: 8px; font-weight: bold; text-decoration: none; display: inline-block; font-size: 14px;'>Ver Estado de la Reparación</a>"
+            f"<a href='{_h(str(url_reparacion))}' style='background-color: #06b6d4; color: #0f172a; padding: 12px 24px; border-radius: 8px; font-weight: bold; text-decoration: none; display: inline-block; font-size: 14px;'>Ver Estado de la Reparación</a>"
             f"</div>"
-            f"<p style='color: #64748b; font-size: 12px; text-align: center;'>Enlace directo: <a href='{url_reparacion}' style='color: #06b6d4;'>{url_reparacion}</a></p>"
+            f"<p style='color: #64748b; font-size: 12px; text-align: center;'>Enlace directo: <a href='{_h(str(url_reparacion))}' style='color: #06b6d4;'>{_h(str(url_reparacion))}</a></p>"
             f"</div>"
         )
 
@@ -946,17 +972,27 @@ def recepcionar_dispositivo_taller(
 
     reparacion.save()
 
-    # Paso 5.2: Persistencia del Respaldo Fotográfico (CU-45)
+    # Paso 5.2: Persistencia del Respaldo Fotográfico (CU-45) con validación binaria Pillow
+    from django.core.exceptions import ValidationError as DjangoValidationError
     from workshop_app.models import ImagenRecepcion
+    from core_app.selectors import obtener_tamano_maximo_archivo_bytes
+    from core_app.security import validar_imagen_base64_segura
+
     fotos_guardadas = 0
     fotos = datos_validados.get('imagenes') or []
+    max_bytes_foto = obtener_tamano_maximo_archivo_bytes()
     for f in fotos:
         img_str = f.get('imagen') if isinstance(f, dict) else str(f)
         desc_img = f.get('descripcion') if isinstance(f, dict) else ''
         if img_str:
+            try:
+                img_validada = validar_imagen_base64_segura(img_str, max_bytes=max_bytes_foto)
+            except DjangoValidationError as exc:
+                msg = exc.messages[0] if hasattr(exc, 'messages') and exc.messages else str(exc)
+                raise ValidationError(msg)
             ImagenRecepcion.objects.create(
                 id_reparacion=reparacion,
-                imagen=img_str,
+                imagen=img_validada,
                 descripcion=desc_img or 'Constatación física de recepción en mostrador'
             )
             fotos_guardadas += 1
@@ -1069,9 +1105,9 @@ def generar_y_enviar_notificacion_diagnostico(
                 precio = prod.precio_venta if prod else 0
                 filas_txt.append(f"  * {cant}x {nombre_prod} (${precio} c/u)")
                 filas_html.append(
-                    f"<tr><td style='padding: 6px; border-bottom: 1px solid #eee;'>{nombre_prod}</td>"
-                    f"<td style='padding: 6px; border-bottom: 1px solid #eee; text-align: center;'>{cant}</td>"
-                    f"<td style='padding: 6px; border-bottom: 1px solid #eee; text-align: right;'>${precio}</td></tr>"
+                    f"<tr><td style='padding: 6px; border-bottom: 1px solid #eee;'>{_h(str(nombre_prod))}</td>"
+                    f"<td style='padding: 6px; border-bottom: 1px solid #eee; text-align: center;'>{_h(str(cant))}</td>"
+                    f"<td style='padding: 6px; border-bottom: 1px solid #eee; text-align: right;'>${_h(str(precio))}</td></tr>"
                 )
             insumos_texto = "\nInsumos y repuestos requeridos:\n" + "\n".join(filas_txt) + "\n"
             insumos_html = (
@@ -1102,19 +1138,19 @@ def generar_y_enviar_notificacion_diagnostico(
         cuerpo_html = (
             f"<div style='font-family: Arial, sans-serif; max-width: 600px; margin: auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 8px;'>"
             f"<h2 style='color: #06b6d4;'>IFixPos - Diagnóstico y Presupuesto Disponible</h2>"
-            f"<p>Estimado/a <strong>{nombre_cliente}</strong>,</p>"
-            f"<p>El equipo técnico ha completado la revisión de su dispositivo <strong>{nombre_marca} {nombre_modelo}</strong>. El presupuesto ya se encuentra disponible para su aprobación:</p>"
+            f"<p>Estimado/a <strong>{_h(str(nombre_cliente))}</strong>,</p>"
+            f"<p>El equipo técnico ha completado la revisión de su dispositivo <strong>{_h(str(nombre_marca))} {_h(str(nombre_modelo))}</strong>. El presupuesto ya se encuentra disponible para su aprobación:</p>"
             f"<table style='width: 100%; border-collapse: collapse; margin-bottom: 15px;'>"
-            f"<tr><td style='padding: 8px; border-bottom: 1px solid #eee;'><strong>Equipo:</strong></td><td style='padding: 8px; border-bottom: 1px solid #eee;'>{nombre_tipo} {nombre_marca} {nombre_modelo}</td></tr>"
-            f"<tr><td style='padding: 8px; border-bottom: 1px solid #eee;'><strong>N. Serie:</strong></td><td style='padding: 8px; border-bottom: 1px solid #eee;'>{dispositivo.numero_serie or 'Sin registrar'}</td></tr>"
-            f"<tr><td style='padding: 8px; border-bottom: 1px solid #eee;'><strong>Diagnóstico Técnico:</strong></td><td style='padding: 8px; border-bottom: 1px solid #eee;'>{diagnostico.descripcion_falla}</td></tr>"
-            f"<tr><td style='padding: 8px; border-bottom: 1px solid #eee;'><strong>Mano de Obra:</strong></td><td style='padding: 8px; border-bottom: 1px solid #eee;'><strong>{mano_obra_str}</strong></td></tr>"
+            f"<tr><td style='padding: 8px; border-bottom: 1px solid #eee;'><strong>Equipo:</strong></td><td style='padding: 8px; border-bottom: 1px solid #eee;'>{_h(str(nombre_tipo))} {_h(str(nombre_marca))} {_h(str(nombre_modelo))}</td></tr>"
+            f"<tr><td style='padding: 8px; border-bottom: 1px solid #eee;'><strong>N. Serie:</strong></td><td style='padding: 8px; border-bottom: 1px solid #eee;'>{_h(str(dispositivo.numero_serie or 'Sin registrar'))}</td></tr>"
+            f"<tr><td style='padding: 8px; border-bottom: 1px solid #eee;'><strong>Diagnóstico Técnico:</strong></td><td style='padding: 8px; border-bottom: 1px solid #eee;'>{_h(str(diagnostico.descripcion_falla or ''))}</td></tr>"
+            f"<tr><td style='padding: 8px; border-bottom: 1px solid #eee;'><strong>Mano de Obra:</strong></td><td style='padding: 8px; border-bottom: 1px solid #eee;'><strong>{_h(str(mano_obra_str))}</strong></td></tr>"
             f"</table>"
             f"{insumos_html}"
             f"<div style='margin: 26px 0; text-align: center;'>"
-            f"<a href='{url_reparacion}' style='background-color: #06b6d4; color: #0f172a; padding: 12px 24px; border-radius: 8px; font-weight: bold; text-decoration: none; display: inline-block; font-size: 14px;'>Revisar y Responder Presupuesto</a>"
+            f"<a href='{_h(str(url_reparacion))}' style='background-color: #06b6d4; color: #0f172a; padding: 12px 24px; border-radius: 8px; font-weight: bold; text-decoration: none; display: inline-block; font-size: 14px;'>Revisar y Responder Presupuesto</a>"
             f"</div>"
-            f"<p style='color: #64748b; font-size: 12px; text-align: center;'>Enlace directo: <a href='{url_reparacion}' style='color: #06b6d4;'>{url_reparacion}</a></p>"
+            f"<p style='color: #64748b; font-size: 12px; text-align: center;'>Enlace directo: <a href='{_h(str(url_reparacion))}' style='color: #06b6d4;'>{_h(str(url_reparacion))}</a></p>"
             f"</div>"
         )
 
@@ -1378,11 +1414,17 @@ def procesar_decision_reparacion(
                 except Exception:
                     costo_envio = Decimal('0.00')
 
-        # Resolver dirección de envío si aplica
+        # Resolver dirección de envío verificando estrictamente pertenencia al cliente autenticado (anti-IDOR)
         id_dir = datos_validados.get('id_direccion_envio')
         direccion_envio_obj = None
         if id_dir and metodo_entrega == 'ENVIO':
-            direccion_envio_obj = Direccion.objects.filter(id_direccion=id_dir).first()
+            direccion_envio_obj = Direccion.objects.filter(
+                id_direccion=id_dir,
+                id_usuario=usuario_cliente,
+                is_active=True
+            ).first()
+            if not direccion_envio_obj:
+                raise ValidationError("La dirección de envío seleccionada no es válida o no pertenece a su cuenta.")
 
         # Generar Venta en sales_app
         codigo_seguridad_venta = uuid.uuid4().hex[:10].upper()
@@ -1423,6 +1465,15 @@ def procesar_decision_reparacion(
             medio_pago_obj = MedioPago.objects.filter(nombre_medio_pago__iexact=nombre_pago).first()
         if not medio_pago_obj:
             medio_pago_obj = MedioPago.objects.filter(nombre_medio_pago__icontains=nombre_pago).first()
+
+        from sales_app.services import validar_medio_pago_no_tarjeta
+        validar_medio_pago_no_tarjeta(medio_pago_obj)
+        if medio_pago_obj is None and any(k in nombre_pago.upper() for k in ('TARJETA', 'DEBITO', 'DÉBITO', 'CREDITO', 'CRÉDITO')):
+            raise ValidationError(
+                "El pago con tarjeta se encuentra en fase de desarrollo y se habilitará próximamente. "
+                "Disculpe las molestias ocasionadas."
+            )
+
         if not medio_pago_obj:
             medio_pago_obj = MedioPago.objects.create(
                 codigo=codigo_pago,
@@ -1585,18 +1636,18 @@ def generar_y_enviar_confirmacion_decision_cliente(
         cuerpo_html = (
             f"<div style='font-family: Arial, sans-serif; max-width: 600px; margin: auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 8px;'>"
             f"<h2 style='color: #06b6d4;'>IFixPos - Confirmación de Decisión</h2>"
-            f"<p>Estimado/a <strong>{nombre_cliente}</strong>,</p>"
-            f"<p>Confirmamos la recepción de su decisión para la reparación de su dispositivo <strong>{nombre_marca} {nombre_modelo}</strong>:</p>"
+            f"<p>Estimado/a <strong>{_h(str(nombre_cliente))}</strong>,</p>"
+            f"<p>Confirmamos la recepción de su decisión para la reparación de su dispositivo <strong>{_h(str(nombre_marca))} {_h(str(nombre_modelo))}</strong>:</p>"
             f"<table style='width: 100%; border-collapse: collapse; margin-bottom: 20px;'>"
-            f"<tr><td style='padding: 8px; border-bottom: 1px solid #eee;'><strong>Equipo:</strong></td><td style='padding: 8px; border-bottom: 1px solid #eee;'>{nombre_tipo} {nombre_marca} {nombre_modelo}</td></tr>"
-            f"<tr><td style='padding: 8px; border-bottom: 1px solid #eee;'><strong>N. Serie:</strong></td><td style='padding: 8px; border-bottom: 1px solid #eee;'>{dispositivo.numero_serie or 'Sin registrar'}</td></tr>"
-            f"<tr><td style='padding: 8px; border-bottom: 1px solid #eee;'><strong>Decisión:</strong></td><td style='padding: 8px; border-bottom: 1px solid #eee;'><span style='background: {badge_bg}; color: {badge_fg}; padding: 4px 8px; border-radius: 4px; font-weight: bold;'>Presupuesto {decision_humana}</span></td></tr>"
-            f"<tr><td style='padding: 8px; border-bottom: 1px solid #eee;'><strong>Detalle:</strong></td><td style='padding: 8px; border-bottom: 1px solid #eee;'>{detalle_decision}</td></tr>"
+            f"<tr><td style='padding: 8px; border-bottom: 1px solid #eee;'><strong>Equipo:</strong></td><td style='padding: 8px; border-bottom: 1px solid #eee;'>{_h(str(nombre_tipo))} {_h(str(nombre_marca))} {_h(str(nombre_modelo))}</td></tr>"
+            f"<tr><td style='padding: 8px; border-bottom: 1px solid #eee;'><strong>N. Serie:</strong></td><td style='padding: 8px; border-bottom: 1px solid #eee;'>{_h(str(dispositivo.numero_serie or 'Sin registrar'))}</td></tr>"
+            f"<tr><td style='padding: 8px; border-bottom: 1px solid #eee;'><strong>Decisión:</strong></td><td style='padding: 8px; border-bottom: 1px solid #eee;'><span style='background: {badge_bg}; color: {badge_fg}; padding: 4px 8px; border-radius: 4px; font-weight: bold;'>Presupuesto {_h(str(decision_humana))}</span></td></tr>"
+            f"<tr><td style='padding: 8px; border-bottom: 1px solid #eee;'><strong>Detalle:</strong></td><td style='padding: 8px; border-bottom: 1px solid #eee;'>{_h(str(detalle_decision or ''))}</td></tr>"
             f"</table>"
             f"<div style='margin: 24px 0; text-align: center;'>"
-            f"<a href='{url_reparacion}' style='background-color: #06b6d4; color: #0f172a; padding: 12px 24px; border-radius: 8px; font-weight: bold; text-decoration: none; display: inline-block; font-size: 14px;'>Ver Estado de la Reparación</a>"
+            f"<a href='{_h(str(url_reparacion))}' style='background-color: #06b6d4; color: #0f172a; padding: 12px 24px; border-radius: 8px; font-weight: bold; text-decoration: none; display: inline-block; font-size: 14px;'>Ver Estado de la Reparación</a>"
             f"</div>"
-            f"<p style='color: #64748b; font-size: 12px; text-align: center;'>Enlace directo: <a href='{url_reparacion}' style='color: #06b6d4;'>{url_reparacion}</a></p>"
+            f"<p style='color: #64748b; font-size: 12px; text-align: center;'>Enlace directo: <a href='{_h(str(url_reparacion))}' style='color: #06b6d4;'>{_h(str(url_reparacion))}</a></p>"
             f"</div>"
         )
 
@@ -1679,18 +1730,18 @@ def generar_y_enviar_notificacion_cambio_estado(
         cuerpo_html = (
             f"<div style='font-family: Arial, sans-serif; max-width: 600px; margin: auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 8px;'>"
             f"<h2 style='color: #06b6d4;'>IFixPos - Actualización de Reparación</h2>"
-            f"<p>Estimado/a <strong>{nombre_cliente}</strong>,</p>"
-            f"<p>Se ha registrado un nuevo avance en la reparación de su dispositivo <strong>{nombre_marca} {nombre_modelo}</strong>:</p>"
+            f"<p>Estimado/a <strong>{_h(str(nombre_cliente))}</strong>,</p>"
+            f"<p>Se ha registrado un nuevo avance en la reparación de su dispositivo <strong>{_h(str(nombre_marca))} {_h(str(nombre_modelo))}</strong>:</p>"
             f"<table style='width: 100%; border-collapse: collapse; margin-bottom: 20px;'>"
-            f"<tr><td style='padding: 8px; border-bottom: 1px solid #eee;'><strong>Equipo:</strong></td><td style='padding: 8px; border-bottom: 1px solid #eee;'>{nombre_tipo} {nombre_marca} {nombre_modelo}</td></tr>"
-            f"<tr><td style='padding: 8px; border-bottom: 1px solid #eee;'><strong>N. Serie:</strong></td><td style='padding: 8px; border-bottom: 1px solid #eee;'>{dispositivo.numero_serie or 'Sin registrar'}</td></tr>"
-            f"<tr><td style='padding: 8px; border-bottom: 1px solid #eee;'><strong>Nuevo Estado:</strong></td><td style='padding: 8px; border-bottom: 1px solid #eee;'><span style='background: #e0f2fe; color: #0369a1; padding: 4px 8px; border-radius: 4px; font-weight: bold;'>{estado_humano}</span></td></tr>"
-            f"<tr><td style='padding: 8px; border-bottom: 1px solid #eee;'><strong>Comentarios Técnicos:</strong></td><td style='padding: 8px; border-bottom: 1px solid #eee;'>{comentario}</td></tr>"
+            f"<tr><td style='padding: 8px; border-bottom: 1px solid #eee;'><strong>Equipo:</strong></td><td style='padding: 8px; border-bottom: 1px solid #eee;'>{_h(str(nombre_tipo))} {_h(str(nombre_marca))} {_h(str(nombre_modelo))}</td></tr>"
+            f"<tr><td style='padding: 8px; border-bottom: 1px solid #eee;'><strong>N. Serie:</strong></td><td style='padding: 8px; border-bottom: 1px solid #eee;'>{_h(str(dispositivo.numero_serie or 'Sin registrar'))}</td></tr>"
+            f"<tr><td style='padding: 8px; border-bottom: 1px solid #eee;'><strong>Nuevo Estado:</strong></td><td style='padding: 8px; border-bottom: 1px solid #eee;'><span style='background: #e0f2fe; color: #0369a1; padding: 4px 8px; border-radius: 4px; font-weight: bold;'>{_h(str(estado_humano))}</span></td></tr>"
+            f"<tr><td style='padding: 8px; border-bottom: 1px solid #eee;'><strong>Comentarios Técnicos:</strong></td><td style='padding: 8px; border-bottom: 1px solid #eee;'>{_h(str(comentario or ''))}</td></tr>"
             f"</table>"
             f"<div style='margin: 24px 0; text-align: center;'>"
-            f"<a href='{url_reparacion}' style='background-color: #06b6d4; color: #0f172a; padding: 12px 24px; border-radius: 8px; font-weight: bold; text-decoration: none; display: inline-block; font-size: 14px;'>Ver Detalles y Bitácora</a>"
+            f"<a href='{_h(str(url_reparacion))}' style='background-color: #06b6d4; color: #0f172a; padding: 12px 24px; border-radius: 8px; font-weight: bold; text-decoration: none; display: inline-block; font-size: 14px;'>Ver Detalles y Bitácora</a>"
             f"</div>"
-            f"<p style='color: #64748b; font-size: 12px; text-align: center;'>Enlace directo: <a href='{url_reparacion}' style='color: #06b6d4;'>{url_reparacion}</a></p>"
+            f"<p style='color: #64748b; font-size: 12px; text-align: center;'>Enlace directo: <a href='{_h(str(url_reparacion))}' style='color: #06b6d4;'>{_h(str(url_reparacion))}</a></p>"
             f"</div>"
         )
 
@@ -1913,14 +1964,14 @@ def generar_y_enviar_comprobante_entrega(reparacion: Reparacion):
             cuerpo_html = (
                 f"<div style='font-family: Arial, sans-serif; max-width: 600px; margin: auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 8px;'>"
                 f"<h2 style='color: #06b6d4;'>IFixPos - ¡Dispositivo Entregado!</h2>"
-                f"<p>Confirmamos la entrega física de tu dispositivo <strong>{disp_nombre}</strong>.</p>"
+                f"<p>Confirmamos la entrega física de tu dispositivo <strong>{_h(str(disp_nombre))}</strong>.</p>"
                 f"<p>Tu servicio cuenta con garantía oficial de reparación.</p>"
                 f"<div style='margin: 24px 0; padding: 16px; background-color: #0f172a; border: 1px solid #06b6d4; border-radius: 8px; text-align: center; color: #f8fafc;'>"
                 f"<p style='font-size: 15px; margin: 0 0 12px 0; color: #38bdf8; font-weight: bold;'>⭐ ¡Valora la reparación, te lo agradeceremos mucho!</p>"
                 f"<p style='font-size: 13px; margin: 0 0 16px 0; color: #cbd5e1;'>Tu opinión nos ayuda a evaluar la calidad de nuestros técnicos y brindarte un mejor servicio cada día.</p>"
-                f"<a href='{url_reparacion}' style='background-color: #06b6d4; color: #0f172a; padding: 12px 24px; border-radius: 8px; font-weight: bold; text-decoration: none; display: inline-block; font-size: 14px;'>Calificar Servicio Técnico</a>"
+                f"<a href='{_h(str(url_reparacion))}' style='background-color: #06b6d4; color: #0f172a; padding: 12px 24px; border-radius: 8px; font-weight: bold; text-decoration: none; display: inline-block; font-size: 14px;'>Calificar Servicio Técnico</a>"
                 f"</div>"
-                f"<p style='color: #64748b; font-size: 12px; text-align: center;'>Enlace directo: <a href='{url_reparacion}' style='color: #06b6d4;'>{url_reparacion}</a></p>"
+                f"<p style='color: #64748b; font-size: 12px; text-align: center;'>Enlace directo: <a href='{_h(str(url_reparacion))}' style='color: #06b6d4;'>{_h(str(url_reparacion))}</a></p>"
                 f"</div>"
             )
 

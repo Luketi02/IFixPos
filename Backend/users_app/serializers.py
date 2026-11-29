@@ -197,13 +197,13 @@ class RecuperarContrasenaInputSerializer(serializers.Serializer):
 
 class EditarPerfilInputSerializer(serializers.Serializer):
     """Validador para editar el perfil de un usuario."""
-    nombre = serializers.CharField(required=True, validators=[nombre_apellido_validator])
-    apellido = serializers.CharField(required=True, validators=[nombre_apellido_validator])
-    email = serializers.EmailField(required=True)
-    telefono = serializers.CharField(required=True, validators=[telefono_validator])
-    dni = serializers.CharField(required=False, allow_blank=True, allow_null=True)
-    telefono_alt = serializers.CharField(required=False, allow_blank=True, allow_null=True)
-    foto_perfil = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    nombre = serializers.CharField(required=True, max_length=100, validators=[nombre_apellido_validator])
+    apellido = serializers.CharField(required=True, max_length=100, validators=[nombre_apellido_validator])
+    email = serializers.EmailField(required=True, max_length=255)
+    telefono = serializers.CharField(required=True, max_length=50, validators=[telefono_validator])
+    dni = serializers.CharField(required=False, max_length=50, allow_blank=True, allow_null=True)
+    telefono_alt = serializers.CharField(required=False, max_length=50, allow_blank=True, allow_null=True)
+    foto_perfil = serializers.CharField(required=False, max_length=500, allow_blank=True, allow_null=True)
 
     def validate_dni(self, value):
         if value and value.strip():
@@ -214,6 +214,22 @@ class EditarPerfilInputSerializer(serializers.Serializer):
         if value and value.strip():
             telefono_validator(value.strip())
         return value
+
+    def validate_foto_perfil(self, value):
+        if not value or not str(value).strip():
+            return value
+        limpia = str(value).strip()
+        if any(c in limpia for c in ('<', '>', '"', "'", '\n', '\r')) or limpia.startswith('//'):
+            raise serializers.ValidationError("La URL de foto de perfil contiene caracteres inválidos.")
+        if not (
+            limpia.startswith('/media/')
+            or limpia.startswith('https://')
+            or limpia.startswith('http://')
+        ):
+            raise serializers.ValidationError(
+                "La foto de perfil debe ser una ruta de media válida o una URL HTTP(S) segura."
+            )
+        return limpia
 
 
 class PerfilOutputSerializer(serializers.Serializer):

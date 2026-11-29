@@ -231,7 +231,11 @@ export default function GuestCheckoutModal({
   }, [ciudades]);
 
   const mediosPagoProcesados = useMemo(() => {
-    return procesarMediosPagoActivos(mediosPago, { metodoEntrega });
+    return procesarMediosPagoActivos(mediosPago, {
+      metodoEntrega,
+      bloquearTarjeta: true,
+      bloquearTransferenciaVirtual: true
+    });
   }, [mediosPago, metodoEntrega]);
 
   // Si el usuario cambia a ENVIO y tenía seleccionado EFECTIVO, reajustar automáticamente al primer medio compatible
@@ -273,21 +277,25 @@ export default function GuestCheckoutModal({
               : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-600 cursor-pointer'
           }`}
         >
-          <div className="space-y-0.5">
-            <div className="flex items-center gap-1.5">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-1.5">
               <span>
                 {esMP ? '💳' : esEfectivo ? '💵' : esTarjeta ? '💳' : '🏦'}
               </span>
               <span>{nombre}</span>
-              {m.etiquetaBadge && (
+              {deshabilitado && m.etiquetaEstadoBloqueo ? (
+                <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 font-mono uppercase">
+                  {m.etiquetaEstadoBloqueo}
+                </span>
+              ) : m.etiquetaBadge ? (
                 <span className="text-[9px] px-1.5 py-0.2 rounded bg-slate-800 text-cyan-300 border border-slate-700 font-mono uppercase">
                   {m.etiquetaBadge}
                 </span>
-              )}
+              ) : null}
             </div>
             {deshabilitado ? (
-              <span className="text-[10px] text-amber-400 font-mono block">
-                No disponible para envíos a domicilio
+              <span className="text-[10px] text-amber-400 font-normal leading-snug block">
+                {m.motivoDeshabilitado}
               </span>
             ) : recargo > 0 ? (
               <span className="text-[10px] text-amber-400 font-mono block">

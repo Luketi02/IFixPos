@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { AuthContext } from './AuthContextDefinition';
 import { EVENTO_CUENTA_CAMBIADA, EVENTO_TOKEN_RENOVADO } from '../utils/sesionExpirada';
+import { API_BASE_URL } from '../config/api';
 
 const getInitialSession = () => {
   try {
@@ -191,6 +192,25 @@ export const AuthProvider = ({ children }) => {
   };
 
   const logout = () => {
+    const accessActual = localStorage.getItem('access_token') || localStorage.getItem('token');
+    const refreshActual = localStorage.getItem('refresh_token');
+
+    // Revocar sesión y tokens JWT en el servidor antes de limpiar estado local
+    if (accessActual || refreshActual) {
+      fetch(`${API_BASE_URL}/api/auth/logout/`, {
+        method: 'POST',
+        credentials: 'include',
+        keepalive: true,
+        headers: {
+          'Content-Type': 'application/json',
+          ...(accessActual ? { Authorization: `Bearer ${accessActual}` } : {})
+        },
+        body: JSON.stringify({ refresh_token: refreshActual || '' })
+      }).catch(() => {
+        // Fallback silencioso si el token ya expiró o no hay red
+      });
+    }
+
     localStorage.removeItem('access_token');
     localStorage.removeItem('refresh_token');
     localStorage.removeItem('token');

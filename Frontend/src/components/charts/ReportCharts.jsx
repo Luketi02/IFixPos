@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import useTheme from '../../context/useTheme';
 
 // ==============================================================================
 // PALETA CROMÁTICA CYBER-TECH
@@ -134,6 +135,7 @@ export function DonutChart({
   centroValor = ''
 }) {
   const rawList = datos || data || items || [];
+  const { isLight } = useTheme();
 
   const list = useMemo(() => {
     if (!rawList || rawList.length === 0) return [];
@@ -186,9 +188,8 @@ export function DonutChart({
               cx="50"
               cy="50"
               r={radio}
-              className="text-slate-800"
               strokeWidth="12"
-              stroke="currentColor"
+              stroke={isLight ? '#E2E8F0' : '#1E293B'}
               fill="transparent"
             />
             {list.map((item, idx) => {

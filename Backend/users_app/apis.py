@@ -4,6 +4,7 @@ from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from core_app.security import extraer_metadata_http
 from users_app.serializers import (
     LoginInputSerializer, GoogleLoginSerializer,
     RegistroPublicoInputSerializer, RegistroInternoInputSerializer,
@@ -57,10 +58,13 @@ class LoginApi(APIView):
         if not serializer.is_valid():
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
             
+        ip_origen, user_agent = extraer_metadata_http(request)
         try:
             resultado = autenticar_y_obtener_tokens(
                 email=serializer.validated_data['email'],
-                password_plano=serializer.validated_data['password']
+                password_plano=serializer.validated_data['password'],
+                ip_origen=ip_origen,
+                user_agent=user_agent
             )
             resp = Response(resultado, status=status.HTTP_200_OK)
             tokens = resultado.get('tokens') if isinstance(resultado, dict) else None
@@ -102,8 +106,10 @@ class RegistroPublicoApi(APIView):
         if not serializer.is_valid():
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
         
+        ip_origen, _ = extraer_metadata_http(request)
         try:
             usuario = registrar_cuenta_publica(
+                ip_origen=ip_origen,
                 **serializer.validated_data
             )
         except ValidationError as e:
@@ -195,9 +201,14 @@ class LogoutApi(APIView):
         if not id_ejecutor:
             return Response({"detail": "Usuario no autenticado."}, status=status.HTTP_401_UNAUTHORIZED)
             
+        ip_origen, user_agent = extraer_metadata_http(request)
+        access_token = request.auth if isinstance(request.auth, str) else None
         cerrar_sesion_usuario(
             id_usuario=id_ejecutor,
-            refresh_token=serializer.validated_data['refresh_token']
+            refresh_token=serializer.validated_data['refresh_token'],
+            access_token=access_token,
+            ip_origen=ip_origen,
+            user_agent=user_agent
         )
         
         resp = Response({"mensaje": "Sesión cerrada correctamente"}, status=status.HTTP_200_OK)
@@ -251,17 +262,21 @@ class GenerarTokenSeguridadApi(APIView):
 
 class RestablecerCredencialesApi(APIView):
     permission_classes = [AllowAny]
+    throttle_scope = 'otp'
 
     def post(self, request):
         serializer = RestablecerCredencialesInputSerializer(data=request.data)
         if not serializer.is_valid():
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
             
+        ip_origen, user_agent = extraer_metadata_http(request)
         try:
             validar_y_restablecer_credencial(
                 email=serializer.validated_data['email'],
                 token=serializer.validated_data['token'],
-                nueva_contrasena=serializer.validated_data['nueva_contrasena']
+                nueva_contrasena=serializer.validated_data['nueva_contrasena'],
+                ip_origen=ip_origen,
+                user_agent=user_agent
             )
         except ValidationError as e:
             return Response({"detail": e.messages if hasattr(e, 'messages') else str(e)}, status=status.HTTP_400_BAD_REQUEST)
@@ -274,16 +289,19 @@ class SolicitarRecuperacionContrasenaApi(APIView):
     Endpoint público para solicitar la recuperación de contraseña sin permitir enumeración.
     """
     permission_classes = [AllowAny]
+    throttle_scope = 'otp'
 
     def post(self, request):
         serializer = RecuperarContrasenaInputSerializer(data=request.data)
         if not serializer.is_valid():
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
             
+        ip_origen, _ = extraer_metadata_http(request)
         try:
             solicitar_recuperacion_contrasena(
                 email=serializer.validated_data['email'],
-                captcha_token=serializer.validated_data['captcha_token']
+                captcha_token=serializer.validated_data['captcha_token'],
+                ip_origen=ip_origen
             )
         except ValidationError as e:
             # Capturamos validaciones que sí se pueden mostrar (como el fallo del Captcha)

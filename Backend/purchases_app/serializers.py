@@ -1010,13 +1010,22 @@ class ResponderCotizacionInputSerializer(serializers.Serializer):
                     "fecha_validez": "La fecha de validez no puede ser anterior a la fecha actual."
                 })
 
-            # 3. Validar archivo adjunto PDF
+            # 3. Validar archivo adjunto PDF (extensión, tamaño máximo y firma binaria %PDF-)
             archivo = attrs.get('archivo_adjunto')
             if not archivo:
                 raise serializers.ValidationError({
                     "archivo_adjunto": "Es obligatorio adjuntar el presupuesto formal en formato PDF."
                 })
-            if hasattr(archivo, 'name') and not archivo.name.lower().endswith('.pdf'):
+            if hasattr(archivo, 'name') and hasattr(archivo, 'read'):
+                from django.core.exceptions import ValidationError as DjangoValidationError
+                from core_app.selectors import obtener_tamano_maximo_archivo_bytes
+                from core_app.security import validar_pdf_seguro
+                try:
+                    validar_pdf_seguro(archivo, max_bytes=obtener_tamano_maximo_archivo_bytes())
+                except DjangoValidationError as exc:
+                    msg = exc.messages[0] if hasattr(exc, 'messages') and exc.messages else str(exc)
+                    raise serializers.ValidationError({"archivo_adjunto": msg})
+            elif hasattr(archivo, 'name') and not archivo.name.lower().endswith('.pdf'):
                 raise serializers.ValidationError({
                     "archivo_adjunto": "El archivo adjunto debe ser estrictamente un documento PDF."
                 })

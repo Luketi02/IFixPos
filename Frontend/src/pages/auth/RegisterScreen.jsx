@@ -7,6 +7,7 @@ import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import OtpVerificationModal from './OtpVerificationModal';
 import { obtenerRecaptchaSiteKey } from '../../config/recaptcha';
+import ThemeToggleSwitch from '../../components/common/ThemeToggleSwitch';
 
 // Icono del ojito declarado fuera del render para evitar recreaciones
 const EyeIcon = ({ show, toggle, disabled }) => (
@@ -157,9 +158,8 @@ const RegisterScreen = () => {
         captcha_token: captchaToken
       };
 
-      const response = await axios.post(`${API_BASE_URL}/api/auth/registro/publico/`, payload);
+      await axios.post(`${API_BASE_URL}/api/auth/registro/publico/`, payload);
 
-      console.log('Registro exitoso:', response.data);
       // Guardar email registrado y abrir el modal flotante de verificación OTP (sin redirigir al login)
       setRegisteredEmail(formData.email.trim());
       setShowOtpModal(true);
@@ -195,10 +195,13 @@ const RegisterScreen = () => {
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.5 }}
-      className="min-h-screen bg-slate-900 flex items-center justify-center p-4 font-sans text-slate-50"
+      className="min-h-screen bg-[#0F172A] flex items-center justify-center p-4 font-sans text-slate-50"
     >
-      <div className="bg-slate-800 w-full max-w-2xl p-8 rounded-2xl shadow-[0_8px_30px_rgb(0,0,0,0.12)] shadow-cyan-500/10 border border-slate-700/50 transition-all duration-300 ease-in-out">
-        
+      <div className="bg-[#1E293B] w-full max-w-2xl p-8 rounded-2xl shadow-[0_8px_30px_rgb(0,0,0,0.12)] shadow-cyan-500/10 border border-slate-700/50 transition-all duration-300 ease-in-out">
+        <div className="flex justify-end mb-2">
+          <ThemeToggleSwitch size="compact" />
+        </div>
+
         <div className="text-center mb-8">
           <h1 className="text-3xl font-bold tracking-tight text-slate-50 mb-2">IFixPos</h1>
           <p className="text-slate-400">Registrar Usuario</p>
@@ -429,10 +432,9 @@ const RegisterScreen = () => {
                 setIsLoading(true);
                 setErrorMsg('');
                 try {
-                  const respuesta = await axios.post("http://localhost:8000/api/auth/login/google/", {
+                  await axios.post(`${API_BASE_URL}/api/auth/login/google/`, {
                     google_token: credentialResponse.credential
                   });
-                  console.log('Google Register exitoso:', respuesta.data);
                   setSuccessMsg('¡Usuario registrado con éxito mediante Google! Redirigiendo...');
                   setTimeout(() => {
                     window.location.href = '/login';

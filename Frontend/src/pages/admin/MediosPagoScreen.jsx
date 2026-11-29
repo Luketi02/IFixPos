@@ -5,6 +5,7 @@ import CatalogLayout from '../../components/catalogs/CatalogLayout';
 import CatalogTable from '../../components/catalogs/CatalogTable';
 import CatalogStatusConfirmModal from '../../components/catalogs/CatalogStatusConfirmModal';
 import RegistrarMedioPagoModal from '../../components/sales/RegistrarMedioPagoModal';
+import { esMedioPagoTarjeta, MENSAJE_TARJETA_ADMIN_PENDIENTE } from '../../utils/mediosPago';
 
 import { API_BASE_URL } from '../../config/api';
 /**
@@ -127,7 +128,12 @@ export default function MediosPagoScreen() {
         { headers: { Authorization: `Bearer ${token}` } }
       );
 
-      setToastMensaje(res.data?.mensaje || 'Medio de pago registrado con éxito.');
+      const mensajeBase = res.data?.mensaje || 'Medio de pago registrado con éxito.';
+      setToastMensaje(
+        esMedioPagoTarjeta({ nombre, tipo_flujo })
+          ? `${mensajeBase} Recordá que el pago con Tarjeta aún está pendiente de desarrollo y permanecerá bloqueado para los clientes.`
+          : mensajeBase
+      );
       setModalRegistrarAbierto(false);
       await cargarMediosPago();
     } catch (err) {
@@ -193,7 +199,12 @@ export default function MediosPagoScreen() {
   const handleSolicitarToggleEstado = (item) => {
     const estadoActual = Boolean(item.estado !== undefined ? item.estado : item.estado_activo);
     if (!estadoActual) {
-      // Activación directa inmediata (sin advertencia innecesaria)
+      // Si se intenta habilitar un canal de Tarjeta, advertir explícitamente antes de confirmar
+      if (esMedioPagoTarjeta(item)) {
+        setItemParaCambioEstado(item);
+        return;
+      }
+      // Activación directa inmediata para el resto de los canales implementados
       ejecutarCambioEstadoDirecto(item);
     } else {
       // Inhabilitación: advertencia de confirmación explícita
@@ -221,9 +232,14 @@ export default function MediosPagoScreen() {
     }
   };
 
-  const handleConfirmarDesactivacion = async () => {
+  const handleConfirmarCambioEstado = async () => {
     if (!itemParaCambioEstado) return;
     const id = itemParaCambioEstado.id_mediopago !== undefined ? itemParaCambioEstado.id_mediopago : itemParaCambioEstado.id;
+    const estabaActivo = Boolean(
+      itemParaCambioEstado.estado !== undefined
+        ? itemParaCambioEstado.estado
+        : itemParaCambioEstado.estado_activo
+    );
     setCambiandoEstado(true);
     try {
       const res = await axios.patch(
@@ -231,12 +247,24 @@ export default function MediosPagoScreen() {
         {},
         { headers: { Authorization: `Bearer ${token}` } }
       );
-      setToastMensaje(res.data?.mensaje || 'Medio de pago inhabilitado con éxito.');
+      const mensajeBase =
+        res.data?.mensaje ||
+        (estabaActivo
+          ? 'Medio de pago inhabilitado con éxito.'
+          : 'Medio de pago habilitado con éxito.');
+      setToastMensaje(
+        !estabaActivo && esMedioPagoTarjeta(itemParaCambioEstado)
+          ? `${mensajeBase} Recordá que el pago con Tarjeta aún está pendiente de desarrollo y permanece bloqueado para clientes.`
+          : mensajeBase
+      );
       setItemParaCambioEstado(null);
       await cargarMediosPago();
     } catch (err) {
-      console.error('Error al inhabilitar medio de pago:', err);
-      const msg = err.response?.data?.error || err.response?.data?.detail || 'Error al inhabilitar el medio de pago.';
+      console.error('Error al cambiar estado del medio de pago:', err);
+      const msg =
+        err.response?.data?.error ||
+        err.response?.data?.detail ||
+        'Error al actualizar el estado del medio de pago.';
       setErrorMessage(msg);
     } finally {
       setCambiandoEstado(false);
@@ -346,7 +374,7 @@ export default function MediosPagoScreen() {
   const columns = [
     {
       key: 'id_mediopago',
-      header: 'Código',
+      label: 'Código',
       render: (item) => (
         <span className="font-mono text-cyan-400 font-bold text-xs">
           CAN-{String(item.id_mediopago || item.id).padStart(3, '0')}
@@ -355,7 +383,7 @@ export default function MediosPagoScreen() {
     },
     {
       key: 'nombre_medio_pago',
-      header: 'Canal de Cobro',
+      label: 'Canal de Cobro',
       render: (item) => (
         <div className="flex flex-col gap-0.5">
           <div className="flex items-center gap-2">
@@ -374,7 +402,7 @@ export default function MediosPagoScreen() {
     },
     {
       key: 'tipo_flujo',
-      header: 'Flujo de Checkout',
+      label: 'Flujo de Checkout',
       render: (item) => {
         const flujo = String(item.tipo_flujo || 'PERSONALIZADO').toUpperCase();
         const estilos = {
@@ -385,16 +413,24 @@ export default function MediosPagoScreen() {
           PERSONALIZADO: { label: 'Personalizado / A coordinar', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/30' }
         };
         const badge = estilos[flujo] || estilos.PERSONALIZADO;
+        const esTarjetaItem = esMedioPagoTarjeta(item);
         return (
-          <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${badge.cls}`}>
-            {badge.label}
-          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${badge.cls}`}>
+              {badge.label}
+            </span>
+            {esTarjetaItem && (
+              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/40">
+                Pendiente de desarrollo
+              </span>
+            )}
+          </div>
         );
       }
     },
     {
       key: 'recargo',
-      header: 'Recargo Financiero',
+      label: 'Recargo Financiero',
       render: (item) => {
         const num = parseFloat(item.recargo) || 0;
         return (
@@ -479,15 +515,26 @@ export default function MediosPagoScreen() {
         onConfirmarReactivacion={handleConfirmarReactivacion}
       />
 
-      {/* Modal CU-83: Confirmación para Inhabilitar Registro */}
+      {/* Modal CU-83: Confirmación para Inhabilitar o Habilitar con Advertencia (Tarjeta) */}
       <CatalogStatusConfirmModal
         isOpen={Boolean(itemParaCambioEstado)}
         onClose={() => setItemParaCambioEstado(null)}
-        onConfirm={handleConfirmarDesactivacion}
+        onConfirm={handleConfirmarCambioEstado}
         itemName={itemParaCambioEstado?.nombre_medio_pago || itemParaCambioEstado?.nombre || ''}
         currentStatus={Boolean(itemParaCambioEstado?.estado !== undefined ? itemParaCambioEstado?.estado : itemParaCambioEstado?.estado_activo)}
         entityTitle="Medio de Pago"
-        implicationsText="Dejará de aparecer inmediatamente como opción al momento de facturar en la caja y en el checkout virtual."
+        implicationsText={
+          Boolean(itemParaCambioEstado?.estado !== undefined ? itemParaCambioEstado?.estado : itemParaCambioEstado?.estado_activo)
+            ? 'Dejará de aparecer inmediatamente como opción al momento de facturar en la caja y en el checkout virtual.'
+            : 'Se habilitará el registro en el padrón de medios de pago del sistema.'
+        }
+        warningText={
+          itemParaCambioEstado &&
+          !Boolean(itemParaCambioEstado?.estado !== undefined ? itemParaCambioEstado?.estado : itemParaCambioEstado?.estado_activo) &&
+          esMedioPagoTarjeta(itemParaCambioEstado)
+            ? MENSAJE_TARJETA_ADMIN_PENDIENTE
+            : ''
+        }
         loading={cambiandoEstado}
       />
 

@@ -5,6 +5,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import useAuth from '../../context/useAuth';
 
 import { API_BASE_URL } from '../../config/api';
+import { escapeHtml } from '../../utils/htmlSanitizer';
 export default function EntregarDispositivo({ onAlerta }) {
   const { user, token } = useAuth();
 
@@ -268,14 +269,16 @@ export default function EntregarDispositivo({ onAlerta }) {
     const rep = target || reparacion || ticketCierre;
     if (!rep) return;
 
-    const nombre = rep.cliente?.nombre || rep.cliente?.nombre_completo || rep.cliente || 'Cliente';
-    const dni = rep.cliente?.dni || rep.dni || 'Sin registrar';
-    const disp = typeof rep.dispositivo === 'string'
-      ? rep.dispositivo
-      : `${rep.dispositivo?.marca || ''} ${rep.dispositivo?.modelo || 'Dispositivo'}`.trim();
-    const serie = rep.dispositivo?.numero_serie || rep.numero_serie || 'Sin registrar';
-    const codigoSeg = rep.codigo_seguridad || rep.codigo_sec_reparacion || 'Verificado';
-    const fecha = new Date().toLocaleDateString('es-AR');
+    const nombre = escapeHtml(rep.cliente?.nombre || rep.cliente?.nombre_completo || rep.cliente || 'Cliente');
+    const dni = escapeHtml(rep.cliente?.dni || rep.dni || 'Sin registrar');
+    const disp = escapeHtml(
+      typeof rep.dispositivo === 'string'
+        ? rep.dispositivo
+        : `${rep.dispositivo?.marca || ''} ${rep.dispositivo?.modelo || 'Dispositivo'}`.trim()
+    );
+    const serie = escapeHtml(rep.dispositivo?.numero_serie || rep.numero_serie || 'Sin registrar');
+    const codigoSeg = escapeHtml(rep.codigo_seguridad || rep.codigo_sec_reparacion || 'Verificado');
+    const fecha = escapeHtml(new Date().toLocaleDateString('es-AR'));
 
     const htmlContent = `
       <!DOCTYPE html>
@@ -379,6 +382,7 @@ export default function EntregarDispositivo({ onAlerta }) {
 
     const printWin = window.open('', '_blank', 'width=850,height=900');
     if (printWin) {
+      printWin.opener = null;
       printWin.document.open();
       printWin.document.write(htmlContent);
       printWin.document.close();

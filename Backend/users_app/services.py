@@ -1,7 +1,10 @@
 import jwt
 import logging
+import re
 import secrets
 import os
+import uuid
+from html import escape as _h
 
 logger = logging.getLogger(__name__)
 from datetime import datetime, timedelta, timezone
@@ -10,7 +13,7 @@ from django.conf import settings
 from django.contrib.auth.hashers import check_password, make_password
 from django.utils import timezone as django_timezone
 from django.utils.crypto import get_random_string
-from users_app.models import Usuario, RolUsuario, PerfilUsuario, TokenSeguridad
+from users_app.models import Usuario, RolUsuario, PerfilUsuario, TokenSeguridad, TokenRevocado
 from users_app.selectors import (
     obtener_usuario_por_email, email_existe, get_rol_cliente, 
     obtener_token_valido, obtener_configuracion_bool,
@@ -20,12 +23,17 @@ from users_app.selectors import (
 )
 from core_app.models import LogSistema, Notificacion
 from core_app.services import registrar_y_enviar_notificacion_correo, marcar_ultima_notificacion_como_leida
+from core_app.security import (
+    validar_recaptcha_servidor,
+    validar_y_procesar_imagen_segura,
+    enviar_alerta_seguridad_critica,
+)
 from google.oauth2 import id_token
 from google.auth.transport import requests
 from django.core.exceptions import ValidationError
 from django.db import transaction
-# pyrefly: ignore [missing-import]
-from rest_framework_simplejwt.tokens import RefreshToken
+
+MAX_INTENTOS_FALLIDOS_OTP = 5
 
 class CredencialesInvalidasError(Exception):
     """Excepción para manejar errores de autenticación."""
@@ -39,35 +47,85 @@ def registrar_log_condicional(
     modulo_origen: str, 
     tabla_afectada: Optional[str] = None, 
     id_registro_afectado: Optional[int] = None, 
-    id_usuario: Optional[int] = None
+    id_usuario: Optional[int] = None,
+    detalle: Optional[str] = None,
+    ip_origen: Optional[str] = None,
+    user_agent: Optional[str] = None,
+    forzar_registro: bool = False
 ) -> None:
-    """Registra un log en el sistema si el switch en ConfiguracionSistema está activo."""
-    if not obtener_configuracion_bool(clave_switch):
+    """
+    Registra un log en el sistema. Los eventos críticos de seguridad
+    (`forzar_registro=True`) siempre se asientan aunque el switch esté desactivado.
+    """
+    if not forzar_registro and not obtener_configuracion_bool(clave_switch):
         return
         
-    usuario = Usuario.objects.get(id_usuario=id_usuario) if id_usuario else None
+    usuario = Usuario.objects.filter(id_usuario=id_usuario).first() if id_usuario else None
         
     LogSistema.objects.create(
         fecha_hora=datetime.now(timezone.utc),
         accion=accion,
+        detalle=detalle,
         tipo=tipo,
         modulo_origen=modulo_origen,
         tabla_afectada=tabla_afectada,
         id_registro_afectado=str(id_registro_afectado) if id_registro_afectado else None,
-        id_usuario=usuario
+        id_usuario=usuario,
+        ip_origen=ip_origen,
+        user_agent=user_agent
+    )
+
+
+def _revocar_token_en_blacklist(token_str: Optional[str], *, id_usuario_fallback: Optional[int] = None) -> None:
+    """Registra el jti de un JWT en TokenRevocado para invalidarlo en el servidor."""
+    if not token_str or not isinstance(token_str, str):
+        return
+    try:
+        payload = jwt.decode(
+            token_str,
+            settings.SECRET_KEY,
+            algorithms=['HS256'],
+            options={'verify_exp': False}
+        )
+    except jwt.InvalidTokenError:
+        return
+
+    jti = payload.get('jti')
+    if not jti:
+        return
+
+    exp_ts = payload.get('exp')
+    if isinstance(exp_ts, (int, float)):
+        expira_en = datetime.fromtimestamp(exp_ts, tz=timezone.utc)
+    else:
+        expira_en = datetime.now(timezone.utc) + timedelta(days=7)
+
+    uid = payload.get('id_usuario') or id_usuario_fallback
+    usuario_obj = Usuario.objects.filter(id_usuario=uid).first() if uid else None
+    TokenRevocado.objects.get_or_create(
+        jti=str(jti)[:64],
+        defaults={
+            'tipo_token': str(payload.get('token_type') or 'refresh')[:20],
+            'expira_en': expira_en,
+            'id_usuario': usuario_obj,
+        }
     )
 
 
 def generar_tokens_jwt(usuario: Usuario) -> Dict[str, str]:
-    """Genera tokens de acceso y refresco JWT para el usuario especificado."""
+    """Genera tokens de acceso y refresco JWT con jti único, token_type y token_version."""
     now = datetime.now(timezone.utc)
     rol_nombre = usuario.id_rol.nombre_rol if usuario.id_rol else None
+    token_ver = int(getattr(usuario, 'token_version', 1) or 1)
     from core_app.selectors import (
         obtener_tiempo_sesion_inactiva_horas,
         obtener_minutos_vida_access_token
     )
     minutos_access = obtener_minutos_vida_access_token()
     access_payload = {
+        'jti': uuid.uuid4().hex,
+        'token_type': 'access',
+        'token_version': token_ver,
         'id_usuario': usuario.id_usuario,
         'email': usuario.email,
         'rol': rol_nombre,
@@ -76,6 +134,9 @@ def generar_tokens_jwt(usuario: Usuario) -> Dict[str, str]:
     }
     horas_inactiva = obtener_tiempo_sesion_inactiva_horas()
     refresh_payload = {
+        'jti': uuid.uuid4().hex,
+        'token_type': 'refresh',
+        'token_version': token_ver,
         'id_usuario': usuario.id_usuario,
         'iat': now,
         'exp': now + timedelta(hours=horas_inactiva)
@@ -91,10 +152,11 @@ def generar_tokens_jwt(usuario: Usuario) -> Dict[str, str]:
     return {"access": access_token, "refresh": refresh_token}
 
 
+@transaction.atomic
 def refrescar_token_jwt(*, refresh_token: str) -> Dict[str, str]:
     """
-    Valida un refresh token JWT y emite un nuevo par de tokens (access y refresh)
-    para mantener la sesión activa mientras el usuario opere en el sistema.
+    Valida un refresh token JWT (firma, tipo 'refresh', blacklist y token_version),
+    rota el refresh token revocando el anterior y emite un nuevo par de tokens.
     """
     if not refresh_token:
         raise ValidationError("El token de refresco es obligatorio.")
@@ -106,6 +168,14 @@ def refrescar_token_jwt(*, refresh_token: str) -> Dict[str, str]:
     except jwt.InvalidTokenError:
         raise ValidationError("Token de refresco inválido.")
 
+    token_type = payload.get('token_type')
+    if token_type and token_type != 'refresh':
+        raise ValidationError("El token enviado no corresponde a un token de refresco válido.")
+
+    jti = payload.get('jti')
+    if jti and TokenRevocado.objects.filter(jti=jti).exists():
+        raise ValidationError("El token de sesión ya fue utilizado o revocado. Inicie sesión nuevamente.")
+
     id_usuario = payload.get('id_usuario')
     if not id_usuario:
         raise ValidationError("El token no contiene un identificador de usuario válido.")
@@ -115,10 +185,23 @@ def refrescar_token_jwt(*, refresh_token: str) -> Dict[str, str]:
     except Usuario.DoesNotExist:
         raise ValidationError("Usuario inactivo o no encontrado.")
 
+    token_ver = payload.get('token_version')
+    if token_ver is not None and int(token_ver) != int(usuario.token_version):
+        raise ValidationError("La sesión fue invalidada por un cambio de credenciales.")
+
+    # Rotación de Refresh Token: invalidar el jti actual antes de emitir uno nuevo
+    _revocar_token_en_blacklist(refresh_token, id_usuario_fallback=usuario.id_usuario)
+
     return generar_tokens_jwt(usuario)
 
-def autenticar_y_obtener_tokens(email: str, password_plano: str) -> Dict[str, Any]:
-    """Busca al usuario, valida su contraseña y estado activo, y genera los tokens JWT."""
+def autenticar_y_obtener_tokens(
+    email: str,
+    password_plano: str,
+    *,
+    ip_origen: Optional[str] = None,
+    user_agent: Optional[str] = None
+) -> Dict[str, Any]:
+    """Busca al usuario, valida contraseña y estado activo, audita eventos de acceso y genera JWT."""
     from django.core.cache import cache
     from core_app.selectors import obtener_max_intentos_login
 
@@ -128,6 +211,17 @@ def autenticar_y_obtener_tokens(email: str, password_plano: str) -> Dict[str, An
     intentos_previos = cache.get(cache_key, 0)
 
     if intentos_previos >= max_intentos:
+        registrar_log_condicional(
+            clave_switch="log_seguridad_accesos",
+            accion="Intento de acceso sobre cuenta bloqueada",
+            detalle=f"Acceso bloqueado por fuerza bruta para '{email_limpio}' ({intentos_previos} fallos).",
+            tipo="SEGURIDAD",
+            modulo_origen="Autenticación",
+            tabla_afectada="usuario",
+            ip_origen=ip_origen,
+            user_agent=user_agent,
+            forzar_registro=True
+        )
         raise CredencialesInvalidasError(
             f"Tu cuenta ha sido bloqueada temporalmente por superar el límite de {max_intentos} intentos fallidos de inicio de sesión. Por favor, intenta más tarde."
         )
@@ -135,11 +229,47 @@ def autenticar_y_obtener_tokens(email: str, password_plano: str) -> Dict[str, An
     try:
         usuario = obtener_usuario_por_email(email)
     except ValidationError:
-        cache.set(cache_key, intentos_previos + 1, timeout=900)
+        nuevos_intentos = intentos_previos + 1
+        cache.set(cache_key, nuevos_intentos, timeout=900)
+        registrar_log_condicional(
+            clave_switch="log_seguridad_accesos",
+            accion="Inicio de sesión fallido (usuario inexistente)",
+            detalle=f"Intento #{nuevos_intentos} para correo '{email_limpio}'.",
+            tipo="SEGURIDAD",
+            modulo_origen="Autenticación",
+            tabla_afectada="usuario",
+            ip_origen=ip_origen,
+            user_agent=user_agent,
+            forzar_registro=True
+        )
+        if nuevos_intentos >= max_intentos:
+            enviar_alerta_seguridad_critica(
+                asunto="Bloqueo temporal por fuerza bruta en Login",
+                detalle=f"Se alcanzó el límite de {max_intentos} intentos fallidos para '{email_limpio}' desde IP {ip_origen or 'desconocida'}."
+            )
         raise CredencialesInvalidasError("Correo o contraseña incorrectos.")
         
     if not check_password(password_plano, usuario.contrasena):
-        cache.set(cache_key, intentos_previos + 1, timeout=900)
+        nuevos_intentos = intentos_previos + 1
+        cache.set(cache_key, nuevos_intentos, timeout=900)
+        registrar_log_condicional(
+            clave_switch="log_seguridad_accesos",
+            accion="Inicio de sesión fallido (contraseña incorrecta)",
+            detalle=f"Intento #{nuevos_intentos}/{max_intentos} fallido para '{email_limpio}'.",
+            tipo="SEGURIDAD",
+            modulo_origen="Autenticación",
+            tabla_afectada="usuario",
+            id_registro_afectado=usuario.id_usuario,
+            id_usuario=usuario.id_usuario,
+            ip_origen=ip_origen,
+            user_agent=user_agent,
+            forzar_registro=True
+        )
+        if nuevos_intentos >= max_intentos:
+            enviar_alerta_seguridad_critica(
+                asunto="Cuenta bloqueada por intentos fallidos de login",
+                detalle=f"La cuenta '{email_limpio}' fue bloqueada 15 min tras {nuevos_intentos} fallos desde IP {ip_origen or 'desconocida'}."
+            )
         raise CredencialesInvalidasError("Correo o contraseña incorrectos.")
 
     # Credenciales válidas: reiniciar contador de intentos fallidos
@@ -147,6 +277,19 @@ def autenticar_y_obtener_tokens(email: str, password_plano: str) -> Dict[str, An
         
     if not usuario.is_active:
         raise CredencialesInvalidasError("Tu cuenta no ha sido verificada. Por favor, revisa tu correo electrónico para activarla.")
+
+    registrar_log_condicional(
+        clave_switch="log_seguridad_accesos",
+        accion="Inicio de sesión exitoso",
+        detalle=f"Acceso autenticado para '{usuario.email}'.",
+        tipo="INFO",
+        modulo_origen="Autenticación",
+        tabla_afectada="usuario",
+        id_registro_afectado=usuario.id_usuario,
+        id_usuario=usuario.id_usuario,
+        ip_origen=ip_origen,
+        user_agent=user_agent
+    )
 
     tokens = generar_tokens_jwt(usuario)
     perfil = PerfilUsuario.objects.filter(id_usuario=usuario).first()
@@ -169,14 +312,15 @@ def autenticar_y_obtener_tokens(email: str, password_plano: str) -> Dict[str, An
 def autenticar_con_google(google_token: str) -> Dict[str, Any]:
     """Valida un token de Google, extrae datos del perfil y autentica o registra."""
     try:
-        client_id = getattr(settings, 'GOOGLE_CLIENT_ID', None)
+        client_id = (getattr(settings, 'GOOGLE_CLIENT_ID', '') or '').strip() or None
         idinfo = id_token.verify_oauth2_token(google_token, requests.Request(), client_id)
         email = idinfo.get('email')
         
-        # Extraer datos de perfil del payload de Google
-        given_name = idinfo.get('given_name') or ''
-        family_name = idinfo.get('family_name') or ''
-        picture = idinfo.get('picture') or ''
+        # Extraer y sanitizar datos de perfil del payload de Google
+        given_name = re.sub(r"[^a-zA-ZáéíóúÁÉÍÓÚñÑüÜ\s'\-]", "", str(idinfo.get('given_name') or '')).strip()[:100]
+        family_name = re.sub(r"[^a-zA-ZáéíóúÁÉÍÓÚñÑüÜ\s'\-]", "", str(idinfo.get('family_name') or '')).strip()[:100]
+        raw_picture = str(idinfo.get('picture') or '').strip()
+        picture = raw_picture[:500] if raw_picture.startswith('https://') and not any(c in raw_picture for c in ('<', '>', '"', "'")) else ''
 
         with transaction.atomic():
             try:
@@ -388,7 +532,7 @@ def generar_y_enviar_codigo_verificacion(*, usuario: Usuario, nombre: Optional[s
               <tr>
                 <td style="padding: 32px 32px 24px 32px; text-align: center;">
                   <h2 style="margin: 0 0 12px 0; font-size: 20px; font-weight: 600; color: #F8FAFC;">
-                    {saludo}
+                    {_h(saludo)}
                   </h2>
                   <p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #CBD5E1;">
                     Gracias por unirte a <strong>IFixPos</strong>. Para activar tu cuenta de forma segura, ingresa el siguiente código de verificación de un solo uso (OTP):
@@ -451,14 +595,20 @@ def registrar_cuenta_publica(
     telefono: str, 
     contrasena: str, 
     captcha_token: str, 
-    telefono_alt: Optional[str] = None
+    telefono_alt: Optional[str] = None,
+    ip_origen: Optional[str] = None
 ) -> Usuario:
     if not captcha_token:
         raise ValueError("El captcha_token es inválido o nulo.")
-        
-    usuario_existente = Usuario.objects.filter(email=email).first()
+    validar_recaptcha_servidor(captcha_token, ip_origen=ip_origen)
+
+    rol_cliente_id = get_rol_cliente()
+    usuario_existente = Usuario.objects.select_related('id_rol').filter(email=email).first()
     if usuario_existente:
         if usuario_existente.is_active:
+            raise ValidationError("El correo electrónico ya se encuentra registrado")
+        # Evitar reactivación/sobrescritura pública sobre cuentas inactivas de roles privilegiados
+        if usuario_existente.id_rol_id != rol_cliente_id:
             raise ValidationError("El correo electrónico ya se encuentra registrado")
         
         # Cuenta previa aún no verificada (is_active=False): Actualizar datos para permitir corrección
@@ -608,29 +758,34 @@ def registrar_cuenta_interna(
     return usuario
 
 
-def cerrar_sesion_usuario(*, id_usuario: int, refresh_token: str) -> None:
+def cerrar_sesion_usuario(
+    *,
+    id_usuario: int,
+    refresh_token: str,
+    access_token: Optional[str] = None,
+    ip_origen: Optional[str] = None,
+    user_agent: Optional[str] = None
+) -> None:
     """
-    Invalida el token de refresco (blacklist) y registra la acción de auditoría.
+    Invalida tanto el Refresh Token como el Access Token actual en TokenRevocado
+    (lista negra persistente del servidor) y registra la acción de auditoría.
     """
     with transaction.atomic():
-        try:
-            token = RefreshToken(refresh_token)
-            token.blacklist()
-        except Exception:
-            # Capturamos excepciones genéricas (como TokenError) para no impedir
-            # que se ejecute la lógica de logout (ej. token ya expirado).
-            pass
-            
-        usuario = Usuario.objects.get(id_usuario=id_usuario) if id_usuario else None
-        
+        _revocar_token_en_blacklist(refresh_token, id_usuario_fallback=id_usuario)
+        if access_token:
+            _revocar_token_en_blacklist(access_token, id_usuario_fallback=id_usuario)
+
         registrar_log_condicional(
             clave_switch="log_seguridad_accesos",
             accion="Cierre de sesión exitoso",
+            detalle="Sesión cerrada y tokens JWT revocados en servidor.",
             tipo="INFO",
             modulo_origen="Autenticación",
             tabla_afectada="usuario",
             id_registro_afectado=id_usuario,
-            id_usuario=id_usuario
+            id_usuario=id_usuario,
+            ip_origen=ip_origen,
+            user_agent=user_agent
         )
 
 def generar_token_seguridad(*, email: str) -> str:
@@ -705,7 +860,7 @@ def generar_token_seguridad(*, email: str) -> str:
                   <tr>
                     <td style="padding: 32px 32px 24px 32px; text-align: center;">
                       <h2 style="margin: 0 0 12px 0; font-size: 20px; font-weight: 600; color: #F8FAFC;">
-                        {saludo}
+                        {_h(saludo)}
                       </h2>
                       <p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #CBD5E1;">
                         Hemos recibido una solicitud para restablecer tu contraseña. Ingresa el siguiente código de seguridad temporal para continuar:
@@ -761,17 +916,70 @@ def generar_token_seguridad(*, email: str) -> str:
         
     return codigo
 
-def validar_y_restablecer_credencial(*, email: str, token: str, nueva_contrasena: str) -> None:
-    """Valida el token y restablece la contraseña del usuario."""
-    with transaction.atomic():
-        usuario = obtener_usuario_por_email(email)
+def _registrar_intento_fallido_otp(*, usuario: Usuario, tipo: str) -> bool:
+    """
+    Incrementa intentos_fallidos sobre el último TokenSeguridad vigente del usuario.
+    Si alcanza MAX_INTENTOS_FALLIDOS_OTP, revoca automáticamente el código (utilizado=True).
+    Retorna True si el token fue revocado por exceso de intentos.
+    """
+    ultimo_token = TokenSeguridad.objects.filter(
+        id_usuario=usuario,
+        tipo=tipo,
+        utilizado=False
+    ).order_by('-creado_en').first()
+    if not ultimo_token:
+        return False
+    ultimo_token.intentos_fallidos = int(ultimo_token.intentos_fallidos or 0) + 1
+    revocado = ultimo_token.intentos_fallidos >= MAX_INTENTOS_FALLIDOS_OTP
+    if revocado:
+        ultimo_token.utilizado = True
+        ultimo_token.fecha_desbloq = django_timezone.now() + timedelta(minutes=15)
+        ultimo_token.save(update_fields=['intentos_fallidos', 'utilizado', 'fecha_desbloq'])
+    else:
+        ultimo_token.save(update_fields=['intentos_fallidos'])
+    return revocado
+
+
+def validar_y_restablecer_credencial(
+    *,
+    email: str,
+    token: str,
+    nueva_contrasena: str,
+    ip_origen: Optional[str] = None,
+    user_agent: Optional[str] = None
+) -> None:
+    """Valida el token (con límite de intentos), restablece la contraseña y revoca sesiones activas."""
+    usuario = obtener_usuario_por_email(email)
+    try:
         token_obj = obtener_token_valido(id_usuario=usuario.id_usuario, codigo=token, tipo='RECUPERACION')
-        
+    except ValidationError:
+        revocado = _registrar_intento_fallido_otp(usuario=usuario, tipo='RECUPERACION')
+        if revocado:
+            registrar_log_condicional(
+                clave_switch="log_seguridad_accesos",
+                accion="Token de recuperación revocado por exceso de intentos",
+                detalle=f"Se alcanzó el límite de {MAX_INTENTOS_FALLIDOS_OTP} intentos fallidos para '{usuario.email}'.",
+                tipo="SEGURIDAD",
+                modulo_origen="Autenticación",
+                tabla_afectada="token_seguridad",
+                id_registro_afectado=usuario.id_usuario,
+                id_usuario=usuario.id_usuario,
+                ip_origen=ip_origen,
+                user_agent=user_agent,
+                forzar_registro=True
+            )
+            raise ValidationError(
+                "El código de recuperación fue invalidado por superar el límite de intentos fallidos. Solicita uno nuevo."
+            )
+        raise
+
+    with transaction.atomic():
         usuario.contrasena = make_password(nueva_contrasena)
-        usuario.save()
+        usuario.token_version = int(getattr(usuario, 'token_version', 1) or 1) + 1
+        usuario.save(update_fields=['contrasena', 'token_version'])
         
         token_obj.utilizado = True
-        token_obj.save()
+        token_obj.save(update_fields=['utilizado'])
         
         # Marcar como leída la última notificación de recuperación de contraseña
         marcar_ultima_notificacion_como_leida(usuario=usuario, tipo='RECUPERACION')
@@ -779,17 +987,22 @@ def validar_y_restablecer_credencial(*, email: str, token: str, nueva_contrasena
         registrar_log_condicional(
             clave_switch="log_seguridad_accesos",
             accion="Restablecimiento de credenciales vía Token",
+            detalle="Contraseña actualizada y sesiones JWT anteriores revocadas.",
             tipo="SEGURIDAD",
             modulo_origen="Autenticación",
             tabla_afectada="usuario",
             id_registro_afectado=usuario.id_usuario,
-            id_usuario=usuario.id_usuario
+            id_usuario=usuario.id_usuario,
+            ip_origen=ip_origen,
+            user_agent=user_agent,
+            forzar_registro=True
         )
 
-def solicitar_recuperacion_contrasena(*, email: str, captcha_token: str) -> None:
-    """Solicita la recuperación de contraseña validando captcha y previniendo enumeración."""
+def solicitar_recuperacion_contrasena(*, email: str, captcha_token: str, ip_origen: Optional[str] = None) -> None:
+    """Solicita la recuperación de contraseña validando captcha en servidor y previniendo enumeración."""
     if not captcha_token:
         raise ValidationError("El captcha_token es obligatorio e inválido.")
+    validar_recaptcha_servidor(captcha_token, ip_origen=ip_origen)
         
     with transaction.atomic():
         try:
@@ -864,11 +1077,10 @@ def editar_perfil_usuario(
         "foto_perfil": perfil.foto_perfil
     }
 
-@transaction.atomic
 def verificar_y_activar_usuario(email: str, codigo: str) -> Dict[str, Any]:
     """
-    Valida el código de 6 dígitos OTP de verificación. Si es válido y no expiró,
-    activa la cuenta del usuario (is_active = True), invalida el código y retorna los tokens JWT.
+    Valida el código de 6 dígitos OTP de verificación con límite de intentos fallidos.
+    Si es válido y no expiró, activa la cuenta (is_active = True), invalida el código y retorna JWT.
     """
     try:
         usuario = obtener_usuario_por_email(email)
@@ -886,31 +1098,37 @@ def verificar_y_activar_usuario(email: str, codigo: str) -> Dict[str, Any]:
     ).order_by('-creado_en').first()
     
     if not token_obj:
+        revocado = _registrar_intento_fallido_otp(usuario=usuario, tipo='ACTIVACION')
+        if revocado:
+            raise ValidationError(
+                "El código de verificación fue invalidado por superar el límite de intentos fallidos. Solicita uno nuevo."
+            )
         raise ValidationError("El código de verificación es inválido o incorrecto.")
         
     if token_obj.fecha_expiracion < django_timezone.now():
         raise ValidationError("El código de verificación ha expirado. Por favor, solicita uno nuevo.")
         
-    # Activar la cuenta
-    usuario.is_active = True
-    usuario.save(update_fields=['is_active'])
-    
-    # Invalidar el token utilizado
-    token_obj.utilizado = True
-    token_obj.save(update_fields=['utilizado'])
-    
-    # Marcar como leída la última notificación de activación de cuenta
-    marcar_ultima_notificacion_como_leida(usuario=usuario, tipo='ACTIVACION')
-    
-    registrar_log_condicional(
-        clave_switch="log_seguridad_accesos",
-        accion="Verificación de correo y activación de cuenta",
-        tipo="SEGURIDAD",
-        modulo_origen="Autenticación",
-        tabla_afectada="usuario",
-        id_registro_afectado=usuario.id_usuario,
-        id_usuario=usuario.id_usuario
-    )
+    with transaction.atomic():
+        # Activar la cuenta
+        usuario.is_active = True
+        usuario.save(update_fields=['is_active'])
+        
+        # Invalidar el token utilizado
+        token_obj.utilizado = True
+        token_obj.save(update_fields=['utilizado'])
+        
+        # Marcar como leída la última notificación de activación de cuenta
+        marcar_ultima_notificacion_como_leida(usuario=usuario, tipo='ACTIVACION')
+        
+        registrar_log_condicional(
+            clave_switch="log_seguridad_accesos",
+            accion="Verificación de correo y activación de cuenta",
+            tipo="SEGURIDAD",
+            modulo_origen="Autenticación",
+            tabla_afectada="usuario",
+            id_registro_afectado=usuario.id_usuario,
+            id_usuario=usuario.id_usuario
+        )
     
     tokens = generar_tokens_jwt(usuario)
     perfil = PerfilUsuario.objects.filter(id_usuario=usuario).first()
@@ -934,38 +1152,29 @@ def verificar_y_activar_usuario(email: str, codigo: str) -> Dict[str, Any]:
 
 def guardar_archivo_foto_perfil(*, id_usuario: int, archivo) -> str:
     """
-    Valida y guarda un archivo de imagen para la foto de perfil en MEDIA_ROOT/perfiles.
+    Valida binariamente (Pillow + re-codificación) y guarda una foto de perfil segura en MEDIA_ROOT/perfiles.
     Retorna la URL relativa al archivo guardado.
     """
     if not archivo:
         raise ValidationError("No se proporcionó ningún archivo de imagen.")
 
-    # Validar extensión
-    ext = os.path.splitext(archivo.name)[1].lower()
-    formatos_permitidos = ['.png', '.jpg', '.jpeg', '.webp']
-    if ext not in formatos_permitidos:
-        raise ValidationError(f"Formato no permitido. Solo se admiten: {', '.join(formatos_permitidos)}")
-
-    # Validar tamaño según configuración del sistema (tamanoMaxArchivoMB)
-    from core_app.selectors import obtener_tamano_maximo_archivo_bytes, obtener_tamano_maximo_archivo_mb
+    from core_app.selectors import obtener_tamano_maximo_archivo_bytes
     max_bytes = obtener_tamano_maximo_archivo_bytes()
-    max_mb = obtener_tamano_maximo_archivo_mb()
-    if archivo.size > max_bytes:
-        raise ValidationError(f"El archivo supera el tamaño máximo permitido de {max_mb} MB.")
+    bytes_limpios, ext = validar_y_procesar_imagen_segura(
+        archivo,
+        max_bytes=max_bytes,
+        extensiones_permitidas={'.png', '.jpg', '.jpeg', '.webp'}
+    )
 
     carpeta_destino = os.path.join(settings.MEDIA_ROOT, 'perfiles')
     os.makedirs(carpeta_destino, exist_ok=True)
 
-    timestamp = int(django_timezone.now().timestamp())
-    nombre_archivo = f"avatar_u{id_usuario}_{timestamp}{ext}"
+    nombre_archivo = f"avatar_u{id_usuario}_{uuid.uuid4().hex[:12]}{ext}"
     ruta_completa = os.path.join(carpeta_destino, nombre_archivo)
 
-    with open(ruta_completa, 'wb+') as destino:
-        for chunk in archivo.chunks():
-            destino.write(chunk)
+    with open(ruta_completa, 'wb') as destino:
+        destino.write(bytes_limpios)
 
-    # Actualizar la foto en PerfilUsuario
-    perfil = PerfilUsuario.objects.filter(id_usuario__id_usuario=id_usuario).first()
     url_relativa = f"/media/perfiles/{nombre_archivo}"
     return url_relativa
 
@@ -998,11 +1207,12 @@ def modificar_usuario_por_admin(
     if rol_instancia:
         usuario_destino.id_rol = rol_instancia
 
-    # Forzar contraseña si se especificó
+    # Forzar contraseña si se especificó (invalida sesiones JWT previas del usuario)
     forzar_pass = datos_validados.get('forzar_contrasena')
     se_forzo_contrasena = False
     if forzar_pass and forzar_pass.strip():
         usuario_destino.contrasena = make_password(forzar_pass.strip())
+        usuario_destino.token_version = int(getattr(usuario_destino, 'token_version', 1) or 1) + 1
         se_forzo_contrasena = True
 
     usuario_destino.save()

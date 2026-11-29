@@ -1437,3 +1437,222 @@ class InicializacionAutomaticaSistemaTests(TestCase):
 
 
 
+
+
+class SeguridadIntegralTests(TestCase):
+    """
+    Suite de regresión de seguridad (Criterios 1, 3, 5, 6, 9, 10, 11, 12, 13, 14, 15).
+    Verifica revocación real de JWT, rotación de refresh tokens, invalidación tras cambio de clave,
+    límite de intentos OTP, bloqueo de facturas públicas, SHA-256 en backups, auditoría con IP,
+    caché selectiva y rechazo de archivos disfrazados/SVG/PDF inválidos.
+    """
+
+    def setUp(self):
+        from datetime import date
+        from django.contrib.auth.hashers import make_password
+        from rest_framework.test import APIClient
+        from users_app.models import RolUsuario, Usuario, PerfilUsuario
+
+        self.client = APIClient()
+        self.rol_admin, _ = RolUsuario.objects.get_or_create(
+            codigo='ADMIN',
+            defaults={'nombre_rol': 'Administrador', 'descripcion': 'Admin'}
+        )
+        self.rol_cliente, _ = RolUsuario.objects.get_or_create(
+            codigo='CLIENTE',
+            defaults={'nombre_rol': 'Cliente', 'descripcion': 'Cliente'}
+        )
+        self.admin = Usuario.objects.create(
+            email='admin.sec.test@ifixpos.com',
+            contrasena=make_password('AdminSec123!'),
+            fecha_registro=date.today(),
+            id_rol=self.rol_admin,
+            is_active=True
+        )
+        self.cliente = Usuario.objects.create(
+            email='cliente.sec.test@ifixpos.com',
+            contrasena=make_password('ClienteSec123!'),
+            fecha_registro=date.today(),
+            id_rol=self.rol_cliente,
+            is_active=True
+        )
+        PerfilUsuario.objects.create(
+            id_usuario=self.cliente,
+            nombre='Carlos',
+            apellido='Seguridad',
+            dni='35123456',
+            telefono='+5491155667788'
+        )
+
+    def test_jwt_logout_revoca_tokens_y_refresh_no_sirve_como_access(self):
+        from users_app.services import generar_tokens_jwt
+
+        tokens = generar_tokens_jwt(self.cliente)
+        access = tokens['access']
+        refresh = tokens['refresh']
+
+        # 1. Refresh Token NO debe ser aceptado como Bearer Access Token
+        self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {refresh}')
+        res_refresh_as_access = self.client.get('/api/core/notificaciones/')
+        self.assertIn(res_refresh_as_access.status_code, (401, 403))
+        self.assertIn('Tipo de token inválido', str(res_refresh_as_access.data))
+
+        # 2. Access Token SÍ funciona antes de logout
+        self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {access}')
+        res_ok = self.client.get('/api/core/notificaciones/')
+        self.assertEqual(res_ok.status_code, 200)
+
+        # 3. Logout revoca ambos tokens en servidor
+        res_logout = self.client.post('/api/auth/logout/', {'refresh_token': refresh}, format='json')
+        self.assertEqual(res_logout.status_code, 200)
+
+        # 4. Access Token revocado debe ser rechazado
+        res_after = self.client.get('/api/core/notificaciones/')
+        self.assertIn(res_after.status_code, (401, 403))
+        self.assertIn('revocado', str(res_after.data).lower())
+
+        # 5. Refresh Token revocado tampoco puede refrescar
+        self.client.credentials()
+        res_ref = self.client.post('/api/auth/token/refresh/', {'refresh': refresh}, format='json')
+        self.assertEqual(res_ref.status_code, 401)
+
+    def test_jwt_refresh_rota_token_y_cambio_clave_invalida_sesiones(self):
+        from users_app.services import (
+            generar_tokens_jwt,
+            generar_token_seguridad,
+            validar_y_restablecer_credencial,
+        )
+
+        tokens = generar_tokens_jwt(self.cliente)
+        refresh_1 = tokens['refresh']
+
+        # Refrescar rota el token y revoca refresh_1
+        res_ref = self.client.post('/api/auth/token/refresh/', {'refresh': refresh_1}, format='json')
+        self.assertEqual(res_ref.status_code, 200)
+        access_2 = res_ref.data['tokens']['access']
+
+        # Reutilizar refresh_1 debe fallar
+        res_reuse = self.client.post('/api/auth/token/refresh/', {'refresh': refresh_1}, format='json')
+        self.assertEqual(res_reuse.status_code, 401)
+
+        # Restablecer contraseña incrementa token_version e invalida access_2
+        codigo = generar_token_seguridad(email=self.cliente.email)
+        validar_y_restablecer_credencial(
+            email=self.cliente.email,
+            token=codigo,
+            nueva_contrasena='NuevaClaveSegura99!'
+        )
+        self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {access_2}')
+        res_invalido = self.client.get('/api/core/notificaciones/')
+        self.assertIn(res_invalido.status_code, (401, 403))
+        self.assertIn('credenciales', str(res_invalido.data).lower())
+
+    def test_otp_se_revoca_tras_5_intentos_fallidos(self):
+        from django.core.exceptions import ValidationError
+        from users_app.models import TokenSeguridad
+        from users_app.services import generar_token_seguridad, validar_y_restablecer_credencial
+
+        codigo_real = generar_token_seguridad(email=self.cliente.email)
+        for _ in range(5):
+            with self.assertRaises(ValidationError):
+                validar_y_restablecer_credencial(
+                    email=self.cliente.email,
+                    token='XXXXXX',
+                    nueva_contrasena='ClaveNueva123!'
+                )
+
+        tok = TokenSeguridad.objects.filter(id_usuario=self.cliente, tipo='RECUPERACION').order_by('-creado_en').first()
+        self.assertTrue(tok.utilizado)
+        self.assertEqual(tok.intentos_fallidos, 5)
+
+        # Incluso ingresando el código real después, ya fue revocado
+        with self.assertRaises(ValidationError):
+            validar_y_restablecer_credencial(
+                email=self.cliente.email,
+                token=codigo_real,
+                nueva_contrasena='ClaveNueva123!'
+            )
+
+    def test_acceso_directo_media_facturas_bloqueado_y_auditoria_403_con_ip(self):
+        from core_app.models import LogSistema
+
+        res = self.client.get('/media/facturas/factura_VENTA_01-01-2026_1.pdf', REMOTE_ADDR='192.168.10.55')
+        self.assertEqual(res.status_code, 403)
+
+        # Verificar que un acceso denegado 403 en API queda auditado con IP
+        self.client.force_authenticate(user=self.cliente)
+        res_403 = self.client.get('/api/core/logs/', REMOTE_ADDR='192.168.10.55')
+        self.assertEqual(res_403.status_code, 403)
+        log = LogSistema.objects.filter(modulo_origen='SeguridadHTTP', ip_origen='192.168.10.55').first()
+        self.assertIsNotNone(log)
+
+    def test_invalidar_cache_config_no_borra_bloqueo_login(self):
+        from django.core.cache import cache
+        from core_app.selectors import invalidar_cache_configuracion
+
+        cache.set('intentos_login_fallidos_victima@test.com', 9, timeout=900)
+        invalidar_cache_configuracion(['nombreLocal'])
+        self.assertEqual(cache.get('intentos_login_fallidos_victima@test.com'), 9)
+
+    def test_backup_detecta_alteracion_sha256_y_audita_descarga(self):
+        import tempfile, shutil
+        from django.test import override_settings
+        from rest_framework.exceptions import ValidationError
+        from core_app.models import LogSistema
+        from core_app.services import (
+            generar_copia_seguridad_manual,
+            solicitar_token_restauracion,
+            ejecutar_restauracion_sistema,
+        )
+
+        tmp_dir = tempfile.mkdtemp(prefix='ifixpos_sec_bkp_')
+        try:
+            with override_settings(BACKUPS_DIR=tmp_dir):
+                copia = generar_copia_seguridad_manual(usuario_admin=self.admin, version='1.0.0')
+                self.assertTrue(copia.checksum_sha256 and len(copia.checksum_sha256) == 64)
+
+                # Descarga debe dejar auditoría con IP
+                self.client.force_authenticate(user=self.admin)
+                res_dl = self.client.get(f'/api/core/backups/{copia.id_backup}/descargar/', REMOTE_ADDR='10.0.0.8')
+                self.assertEqual(res_dl.status_code, 200)
+                if getattr(res_dl, 'file_to_stream', None):
+                    res_dl.file_to_stream.close()
+                self.assertTrue(
+                    LogSistema.objects.filter(
+                        accion='Descarga de Copia de Seguridad',
+                        id_registro_afectado=str(copia.id_backup),
+                        ip_origen='10.0.0.8'
+                    ).exists()
+                )
+
+                # Alterar el archivo en disco -> restauración debe rechazar por SHA-256
+                with open(copia.ubicacion_archivo, 'a', encoding='utf-8') as f:
+                    f.write('\n-- ALTERADO MALICIOSAMENTE\n')
+
+                otp = solicitar_token_restauracion(usuario_admin=self.admin, id_backup=copia.id_backup)
+                with self.assertRaises(ValidationError) as ctx:
+                    ejecutar_restauracion_sistema(
+                        usuario_admin=self.admin,
+                        id_backup=copia.id_backup,
+                        datos_validados={'password': 'AdminSec123!', 'otp_token': otp}
+                    )
+                self.assertIn('SHA-256', str(ctx.exception))
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    def test_validacion_binaria_svg_y_pdf_falso_rechazados(self):
+        from django.core.exceptions import ValidationError
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from core_app.security import validar_y_procesar_imagen_segura, validar_pdf_seguro
+
+        svg = SimpleUploadedFile('logo.svg', b'<svg><script>alert(1)</script></svg>', content_type='image/svg+xml')
+        with self.assertRaises(ValidationError):
+            validar_y_procesar_imagen_segura(svg)
+
+        pdf_falso = SimpleUploadedFile('presupuesto.pdf', b'<html>no soy pdf</html>', content_type='application/pdf')
+        with self.assertRaises(ValidationError):
+            validar_pdf_seguro(pdf_falso)
+
+        pdf_valido = SimpleUploadedFile('presupuesto.pdf', b'%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF', content_type='application/pdf')
+        raw = validar_pdf_seguro(pdf_valido)
+        self.assertTrue(raw.startswith(b'%PDF-'))

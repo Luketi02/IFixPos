@@ -197,6 +197,7 @@ export default function CatalogTable({
                 {/* Columnas dinámicas ordenables (Punto 2) */}
                 {columns.map((col, idx) => {
                   const key = col.key || idx;
+                  const tituloColumna = col.label || col.header || '';
                   const isCurrentSort = sortKey === key;
                   return (
                     <th
@@ -205,10 +206,10 @@ export default function CatalogTable({
                       className={`py-3.5 px-4 sm:px-6 ${col.className || ''} ${
                         col.sortable !== false ? 'cursor-pointer hover:text-cyan-300 transition-colors' : ''
                       }`}
-                      title={col.sortable !== false ? `Ordenar por ${col.label}` : undefined}
+                      title={col.sortable !== false ? `Ordenar por ${tituloColumna}` : undefined}
                     >
                       <div className="flex items-center gap-1.5">
-                        <span>{col.label}</span>
+                        <span>{tituloColumna}</span>
                         {col.sortable !== false && (
                           <span className="text-[10px] text-slate-500">
                             {isCurrentSort ? (

@@ -283,8 +283,13 @@ def inicializar_datos_base_sistema(*, registrar_log: bool = True) -> Dict[str, A
     # 2.3 Administrador inicial (solo si no existe ningún usuario con rol ADMIN)
     existe_algun_admin = Usuario.objects.filter(id_rol__codigo__iexact='ADMIN').exists()
     if not existe_algun_admin:
+        import secrets
         admin_email = os.environ.get('IFIXPOS_INIT_ADMIN_EMAIL', 'admin@ifixpos.com').strip().lower()
-        admin_password = os.environ.get('IFIXPOS_INIT_ADMIN_PASSWORD', 'Admin1234!')
+        admin_password = (os.environ.get('IFIXPOS_INIT_ADMIN_PASSWORD') or '').strip()
+        generada_aleatoria = False
+        if not admin_password:
+            admin_password = secrets.token_urlsafe(16)
+            generada_aleatoria = True
         admin_user, creado_admin = Usuario.objects.get_or_create(
             email=admin_email,
             defaults={
@@ -296,6 +301,12 @@ def inicializar_datos_base_sistema(*, registrar_log: bool = True) -> Dict[str, A
         )
         if creado_admin:
             resumen['usuarios_creados'] += 1
+            if generada_aleatoria:
+                logger.warning(
+                    "[Bootstrap] Se creó el administrador inicial '%s' con una contraseña aleatoria única. "
+                    "Defina IFIXPOS_INIT_ADMIN_PASSWORD en el entorno o restablézcala desde recuperación.",
+                    admin_email
+                )
         PerfilUsuario.objects.get_or_create(
             id_usuario=admin_user,
             defaults={

@@ -222,3 +222,67 @@
     transition: none;
   }
 }
+
+/* ============================================================================
+   ADAPTACIÓN MODO CLARO (BranchedMenu)
+   ============================================================================ */
+html[data-theme="light"] .branched-menu {
+  --bm-ink: #475569 !important;
+  --bm-line: #cbd5e1 !important;
+  --bm-accent: #0891b2 !important;
+  color: #475569;
+}
+
+html[data-theme="light"] .branched-menu::before {
+  background: linear-gradient(to bottom, #cbd5e1 0%, #e2e8f0 60%, transparent 100%);
+}
+
+html[data-theme="light"] .branched-menu__marker {
+  background: linear-gradient(to bottom, #7c3aed, #0891b2);
+  box-shadow: 0 0 8px rgba(8, 145, 178, 0.35);
+}
+
+html[data-theme="light"] .branched-menu__head {
+  color: #475569;
+}
+
+html[data-theme="light"] .branched-menu__head:hover {
+  color: #0f172a;
+  background-color: rgba(226, 232, 240, 0.7);
+}
+
+html[data-theme="light"] .branched-menu__section[data-open] .branched-menu__head {
+  color: #0f172a;
+}
+
+html[data-theme="light"] .branched-menu__base {
+  stroke: #cbd5e1;
+  stroke-opacity: 0.95;
+  filter: none;
+}
+
+html[data-theme="light"] .branched-menu__reach {
+  stroke: #0891b2;
+  filter: drop-shadow(0 0 3px rgba(8, 145, 178, 0.35));
+}
+
+html[data-theme="light"] .branched-menu__item {
+  color: #475569;
+}
+
+html[data-theme="light"] .branched-menu__item:hover {
+  color: #0f172a;
+  background-color: rgba(226, 232, 240, 0.75);
+}
+
+html[data-theme="light"] .branched-menu__item[data-active] {
+  color: #0e7490 !important;
+  background: linear-gradient(90deg, rgba(6, 182, 212, 0.14), rgba(139, 92, 246, 0.05));
+  border-left: 2.5px solid #0891b2;
+  text-shadow: none;
+}
+
+html[data-theme="light"] .branched-menu__item[data-active] .branched-menu__icon {
+  color: #0891b2;
+  filter: none;
+}

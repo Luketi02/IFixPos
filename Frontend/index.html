@@ -11,6 +11,21 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Lexend:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
+
+    <!-- Script síncrono Anti-FOUC: aplica el tema guardado antes del primer render de React -->
+    <script>
+      (function () {
+        try {
+          var t = localStorage.getItem('ifixpos_theme');
+          var tema = t === 'light' ? 'light' : 'dark';
+          var html = document.documentElement;
+          html.setAttribute('data-theme', tema);
+          html.classList.toggle('dark', tema === 'dark');
+          html.classList.toggle('light', tema === 'light');
+          html.style.colorScheme = tema;
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body class="bg-[#0F172A] text-slate-50 antialiased">
     <div id="root"></div>

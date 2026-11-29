@@ -5,6 +5,8 @@ import uuid
 import datetime
 import logging
 from decimal import Decimal
+from html import escape as _h
+from xml.sax.saxutils import escape as _xml_esc
 from typing import Dict, Any, Optional, List, Tuple
 
 from django.conf import settings
@@ -85,6 +87,64 @@ from sales_app.services_carrito import (
 
 
 
+def validar_medio_pago_no_tarjeta(medio_pago_obj) -> None:
+    """
+    Rechaza cualquier intento de operar un checkout de cliente con un canal
+    de tipo Tarjeta mientras la integración se encuentre en fase de desarrollo.
+    """
+    if medio_pago_obj is None:
+        return
+    if isinstance(medio_pago_obj, int):
+        medio_pago_obj = MedioPago.objects.filter(id_mediopago=medio_pago_obj).first()
+    if medio_pago_obj is None:
+        return
+
+    flujo = (getattr(medio_pago_obj, 'tipo_flujo', '') or '').strip().upper()
+    codigo = (getattr(medio_pago_obj, 'codigo', '') or '').strip().upper()
+    nombre = (getattr(medio_pago_obj, 'nombre_medio_pago', '') or '').strip().upper()
+
+    es_tarjeta = (
+        flujo == MedioPago.FLUJO_TARJETA
+        or codigo == 'TARJETA'
+        or any(k in nombre for k in ('TARJETA', 'DÉBITO', 'DEBITO', 'CRÉDITO', 'CREDITO'))
+    )
+    if es_tarjeta:
+        raise ValidationError(
+            "El pago con tarjeta se encuentra en fase de desarrollo y se habilitará próximamente. "
+            "Disculpe las molestias ocasionadas."
+        )
+
+
+def validar_medio_pago_checkout_virtual(medio_pago_obj) -> None:
+    """
+    Aplica las restricciones vigentes para el checkout de ventas virtuales:
+    - Tarjeta: bloqueada por encontrarse en fase de desarrollo.
+    - Transferencia: bloqueada en ventas virtuales (habilitada únicamente de forma presencial).
+    """
+    if medio_pago_obj is None:
+        return
+    if isinstance(medio_pago_obj, int):
+        medio_pago_obj = MedioPago.objects.filter(id_mediopago=medio_pago_obj).first()
+    if medio_pago_obj is None:
+        return
+
+    validar_medio_pago_no_tarjeta(medio_pago_obj)
+
+    flujo = (getattr(medio_pago_obj, 'tipo_flujo', '') or '').strip().upper()
+    codigo = (getattr(medio_pago_obj, 'codigo', '') or '').strip().upper()
+    nombre = (getattr(medio_pago_obj, 'nombre_medio_pago', '') or '').strip().upper()
+
+    es_transferencia = (
+        flujo == MedioPago.FLUJO_TRANSFERENCIA
+        or codigo == 'TRANSFERENCIA'
+        or any(k in nombre for k in ('TRANSFERENCIA', 'BANCARIA', 'CBU', 'ALIAS'))
+    )
+    if es_transferencia:
+        raise ValidationError(
+            "La transferencia está habilitada únicamente para pagarse de forma presencial en sucursal."
+        )
+
+
 @transaction.atomic
 def procesar_compra_virtual(
     *,
@@ -104,10 +164,13 @@ def procesar_compra_virtual(
     from core_app.selectors import obtener_minutos_reserva_venta_pendiente, obtener_longitud_codigo_seguridad
     limpiar_ventas_pendientes_expiradas(minutos_limite=obtener_minutos_reserva_venta_pendiente())
 
+    # Validar restricciones del medio de pago en ventas virtuales (Tarjeta en desarrollo / Transferencia solo presencial)
+    validar_medio_pago_checkout_virtual(datos_compra.get('metodo_pago'))
+
     # -------------------------------------------------------------------------
-    # Paso 1: Recuperar Carrito y Validar que no esté vacío
+    # Paso 1: Recuperar Carrito con bloqueo de fila (evita doble checkout concurrente)
     # -------------------------------------------------------------------------
-    carritos_activos_qs = CarritoCompra.objects.filter(
+    carritos_activos_qs = CarritoCompra.objects.select_for_update().filter(
         id_usuario=usuario_cliente,
         estado__iexact='activo'
     ).order_by('-id_carrito')
@@ -175,7 +238,12 @@ def procesar_compra_virtual(
     metodo_entrega = str(datos_compra.get('metodo_entrega') or 'RETIRO').strip().upper()
     direccion_envio = datos_compra.get('id_direccion_envio')
     if isinstance(direccion_envio, int):
-        direccion_envio = Direccion.objects.get(id_direccion=direccion_envio)
+        direccion_envio = Direccion.objects.filter(id_direccion=direccion_envio).first()
+    if direccion_envio is not None:
+        id_dueno_dir = getattr(direccion_envio, 'id_usuario_id', None)
+        id_cli_actual = getattr(usuario_cliente, 'id_usuario', None)
+        if id_dueno_dir != id_cli_actual:
+            raise ValidationError("La dirección de envío seleccionada no pertenece al usuario autenticado.")
 
     # Calcular subtotal acumulado
     monto_subtotal = Decimal('0.00')
@@ -433,21 +501,17 @@ def generar_comprobante_fiscal(pago: Pago, operacion) -> str:
         tipo_doc = "OPERACION"
         id_ref = getattr(pago, 'id_pago', 1)
 
-    # 4. Asegurar directorio de facturas y ruta de archivo
-    directorio_facturas = os.path.join(settings.MEDIA_ROOT, 'facturas')
+    # 4. Asegurar directorio privado de facturas (fuera de MEDIA_ROOT público) y nombre no predecible
+    base_privada = getattr(settings, 'PRIVATE_MEDIA_ROOT', os.path.join(settings.BASE_DIR, 'private_media'))
+    directorio_facturas = os.path.join(base_privada, 'facturas')
     os.makedirs(directorio_facturas, exist_ok=True)
 
     fecha_fmt = (pago.fecha_pago or timezone.now().date()).strftime('%d-%m-%Y')
+    sufijo_seguro = uuid.uuid4().hex[:10]
     if tipo_doc == "REPARACION":
-        filename_base = f"factura_reparacion_{fecha_fmt}"
-        filename = f"{filename_base}.pdf"
-        # Si ya existe y pertenece a otro pago, sufijar con id_pago para evitar colisiones
-        if os.path.exists(os.path.join(directorio_facturas, filename)):
-            otro_pago = Pago.objects.filter(ruta_comprobante=f"/media/facturas/{filename}").exclude(id_pago=pago.id_pago).first()
-            if otro_pago:
-                filename = f"{filename_base}_{pago.id_pago}.pdf"
+        filename = f"factura_reparacion_{fecha_fmt}_{pago.id_pago}_{sufijo_seguro}.pdf"
     else:
-        filename = f"factura_VENTA_{fecha_fmt}_{pago.id_pago}.pdf"
+        filename = f"factura_VENTA_{fecha_fmt}_{pago.id_pago}_{sufijo_seguro}.pdf"
 
     ruta_absoluta = os.path.join(directorio_facturas, filename)
     ruta_pdf = f"/media/facturas/{filename}"
@@ -532,21 +596,21 @@ def generar_comprobante_fiscal(pago: Pago, operacion) -> str:
         # Encabezado: Emisor a la izquierda, Comprobante a la derecha
         partes_contacto = []
         if telefono_local:
-            partes_contacto.append(f"<b>Tel:</b> {telefono_local}")
+            partes_contacto.append(f"<b>Tel:</b> {_xml_esc(str(telefono_local))}")
         if email_local:
-            partes_contacto.append(f"<b>Email:</b> {email_local}")
+            partes_contacto.append(f"<b>Email:</b> {_xml_esc(str(email_local))}")
         datos_emisor = [
-            Paragraph(f"<b>{nombre_local}</b>", estilo_titulo),
-            Paragraph(f"<b>CUIT:</b> {cuil_local}", estilo_subtitulo),
-            Paragraph(f"<b>Dirección:</b> {direccion_local}", estilo_subtitulo),
+            Paragraph(f"<b>{_xml_esc(str(nombre_local))}</b>", estilo_titulo),
+            Paragraph(f"<b>CUIT:</b> {_xml_esc(str(cuil_local))}", estilo_subtitulo),
+            Paragraph(f"<b>Dirección:</b> {_xml_esc(str(direccion_local))}", estilo_subtitulo),
             Paragraph(" | ".join(partes_contacto) or "<b>Contacto:</b> No informado", estilo_subtitulo),
         ]
         fecha_str = pago.fecha_pago.strftime('%d/%m/%Y') if pago.fecha_pago else timezone.now().strftime('%d/%m/%Y')
         datos_comprobante = [
             Paragraph("COMPROBANTE FISCAL DE PAGO", estilo_badge),
             Paragraph(f"<b>N° Comprobante:</b> 0001-{pago.id_pago:08d}", estilo_texto_der),
-            Paragraph(f"<b>Fecha:</b> {fecha_str}", estilo_texto_der),
-            Paragraph(f"<b>Operación:</b> {tipo_doc} #{id_ref}", estilo_texto_der),
+            Paragraph(f"<b>Fecha:</b> {_xml_esc(str(fecha_str))}", estilo_texto_der),
+            Paragraph(f"<b>Operación:</b> {_xml_esc(str(tipo_doc))} #{_xml_esc(str(id_ref))}", estilo_texto_der),
             Paragraph("<b>Estado:</b> <font color='#10B981'>PAGADO</font>", estilo_texto_der),
         ]
 
@@ -566,11 +630,11 @@ def generar_comprobante_fiscal(pago: Pago, operacion) -> str:
 
         # Cuadro de Datos del Cliente
         texto_cliente = [
-            Paragraph(f"<b>Cliente / Razón Social:</b> {nombre_cliente}", estilo_subtitulo),
-            Paragraph(f"<b>DNI / CUIT:</b> {dni_cliente} &nbsp;&nbsp;|&nbsp;&nbsp; <b>Condición IVA:</b> Consumidor Final", estilo_subtitulo),
+            Paragraph(f"<b>Cliente / Razón Social:</b> {_xml_esc(str(nombre_cliente))}", estilo_subtitulo),
+            Paragraph(f"<b>DNI / CUIT:</b> {_xml_esc(str(dni_cliente))} &nbsp;&nbsp;|&nbsp;&nbsp; <b>Condición IVA:</b> Consumidor Final", estilo_subtitulo),
         ]
         if email_cliente:
-            texto_cliente.append(Paragraph(f"<b>Email:</b> {email_cliente}", estilo_subtitulo))
+            texto_cliente.append(Paragraph(f"<b>Email:</b> {_xml_esc(str(email_cliente))}", estilo_subtitulo))
 
         tabla_cliente = Table(
             [[texto_cliente]],
@@ -600,7 +664,7 @@ def generar_comprobante_fiscal(pago: Pago, operacion) -> str:
             for dv in detalles_venta:
                 prod_nom = dv.id_producto.nombre if dv.id_producto else "Producto"
                 filas_items.append([
-                    Paragraph(prod_nom, estilo_td),
+                    Paragraph(_xml_esc(str(prod_nom)), estilo_td),
                     Paragraph(str(dv.cantidad), estilo_td),
                     Paragraph(f"${dv.precio_unitario:,.2f}", estilo_td_num),
                     Paragraph(f"${dv.subtotal:,.2f}", estilo_td_num),
@@ -618,7 +682,7 @@ def generar_comprobante_fiscal(pago: Pago, operacion) -> str:
             beneficios_aplicados_pdf = obtener_beneficios_aplicados_en_venta(operacion.id_venta)
             for ben in beneficios_aplicados_pdf:
                 filas_items.append([
-                    Paragraph(f"<b>Beneficio Aplicado:</b> {ben['producto_nombre']}", estilo_td),
+                    Paragraph(f"<b>Beneficio Aplicado:</b> {_xml_esc(str(ben['producto_nombre']))}", estilo_td),
                     Paragraph("1", estilo_td),
                     Paragraph(f"-{ben['por_desc']:.1f}%", estilo_td_num),
                     Paragraph("Bonificado", estilo_td_num),
@@ -640,7 +704,7 @@ def generar_comprobante_fiscal(pago: Pago, operacion) -> str:
                     disp_str += f" (N. Serie: {sn})"
                 concepto_diag = f"Pago de Diagnóstico Técnico - {disp_str}"
                 filas_items.append([
-                    Paragraph(concepto_diag, estilo_td),
+                    Paragraph(_xml_esc(concepto_diag), estilo_td),
                     Paragraph("1", estilo_td),
                     Paragraph(f"${pago.monto_pagado:,.2f}", estilo_td_num),
                     Paragraph(f"${pago.monto_pagado:,.2f}", estilo_td_num),
@@ -673,7 +737,7 @@ def generar_comprobante_fiscal(pago: Pago, operacion) -> str:
                 fecha_prev = pago_diag_previo.fecha_pago.strftime('%d/%m/%Y') if pago_diag_previo.fecha_pago else ''
                 concepto_previo = f"Pago de Diagnóstico Técnico - {disp_info} (Abonado previamente el {fecha_prev})"
                 filas_items.append([
-                    Paragraph(f"<b>{concepto_previo}</b>", estilo_td),
+                    Paragraph(f"<b>{_xml_esc(concepto_previo)}</b>", estilo_td),
                     Paragraph("1", estilo_td),
                     Paragraph(f"${pago_diag_previo.monto_pagado:,.2f}", estilo_td_num),
                     Paragraph(f"${pago_diag_previo.monto_pagado:,.2f}", estilo_td_num),
@@ -691,7 +755,7 @@ def generar_comprobante_fiscal(pago: Pago, operacion) -> str:
                 if diag_desc:
                     concepto_mo += f" ({diag_desc[:50]}...)" if len(diag_desc) > 50 else f" ({diag_desc})"
                 filas_items.append([
-                    Paragraph(concepto_mo, estilo_td),
+                    Paragraph(_xml_esc(concepto_mo), estilo_td),
                     Paragraph("1", estilo_td),
                     Paragraph(f"${costo_mo:,.2f}", estilo_td_num),
                     Paragraph(f"${costo_mo:,.2f}", estilo_td_num),
@@ -703,7 +767,7 @@ def generar_comprobante_fiscal(pago: Pago, operacion) -> str:
                 sub_ins = Decimal(str(ins.cantidad)) * ins.precio_unitario
                 nom_ins = ins.id_producto.nombre if ins.id_producto else "Insumo / Repuesto"
                 filas_items.append([
-                    Paragraph(f"Repuesto: {nom_ins} ({disp_info})", estilo_td),
+                    Paragraph(_xml_esc(f"Repuesto: {nom_ins} ({disp_info})"), estilo_td),
                     Paragraph(str(ins.cantidad), estilo_td),
                     Paragraph(f"${ins.precio_unitario:,.2f}", estilo_td_num),
                     Paragraph(f"${sub_ins:,.2f}", estilo_td_num),
@@ -712,7 +776,7 @@ def generar_comprobante_fiscal(pago: Pago, operacion) -> str:
             # Si no hubo desglose específico, renglón de diagnóstico detallando el dispositivo
             if len(filas_items) == 1:
                 filas_items.append([
-                    Paragraph(f"Pago de Diagnóstico Técnico - {disp_info}", estilo_td),
+                    Paragraph(_xml_esc(f"Pago de Diagnóstico Técnico - {disp_info}"), estilo_td),
                     Paragraph("1", estilo_td),
                     Paragraph(f"${pago.monto_pagado:,.2f}", estilo_td_num),
                     Paragraph(f"${pago.monto_pagado:,.2f}", estilo_td_num),
@@ -745,11 +809,11 @@ def generar_comprobante_fiscal(pago: Pago, operacion) -> str:
         medio_nombre = pago.medio_pago.nombre_medio_pago if pago.medio_pago else "Efectivo"
         nro_transaccion = pago.cod_operacion or "N/A"
         detalles_pago = [
-            Paragraph(f"<b>Medio de Pago:</b> {medio_nombre}", estilo_subtitulo),
-            Paragraph(f"<b>N° Transacción / Comprobante:</b> {nro_transaccion}", estilo_subtitulo),
+            Paragraph(f"<b>Medio de Pago:</b> {_xml_esc(str(medio_nombre))}", estilo_subtitulo),
+            Paragraph(f"<b>N° Transacción / Comprobante:</b> {_xml_esc(str(nro_transaccion))}", estilo_subtitulo),
         ]
         if pago.detalle:
-            detalles_pago.append(Paragraph(f"<b>Detalle:</b> {pago.detalle[:100]}", estilo_subtitulo))
+            detalles_pago.append(Paragraph(f"<b>Detalle:</b> {_xml_esc(str(pago.detalle[:100]))}", estilo_subtitulo))
 
         cuadro_total = [
             Paragraph("TOTAL ABONADO", estilo_th),
@@ -785,7 +849,7 @@ def generar_comprobante_fiscal(pago: Pago, operacion) -> str:
             alignment=1,
             textColor=colors.HexColor('#94A3B8')
         )
-        elements.append(Paragraph(f"Gracias por su preferencia. Documento emitido electrónicamente por el sistema {nombre_local}.", estilo_footer))
+        elements.append(Paragraph(f"Gracias por su preferencia. Documento emitido electrónicamente por el sistema {_xml_esc(str(nombre_local))}.", estilo_footer))
         elements.append(Paragraph("Comprobante no válido como factura fiscal ante AFIP/ARCA según RG. Conservar como constancia de pago y garantía.", estilo_footer))
 
         # Construir el PDF físicamente en disco
@@ -1662,7 +1726,14 @@ def crear_venta_presencial(
                 }
             )
 
-        monto_efectivo_cobrado = venta.monto_subtotal if beneficios_seleccionados else Decimal(str(datos_validados['monto_pagado']))
+        monto_recibido = Decimal(str(datos_validados['monto_pagado']))
+        if monto_recibido < Decimal('0.00'):
+            raise ValidationError("El monto pagado no puede ser negativo.")
+        if not beneficios_seleccionados and abs(monto_recibido - venta.monto_subtotal) > Decimal('0.01'):
+            raise ValidationError(
+                f"El monto abonado (${monto_recibido:,.2f}) no coincide con el total real de la venta (${venta.monto_subtotal:,.2f})."
+            )
+        monto_efectivo_cobrado = venta.monto_subtotal if beneficios_seleccionados else monto_recibido
         pago = Pago.objects.create(
             id_venta=venta,
             medio_pago=medio_pago_obj,
@@ -2154,7 +2225,7 @@ def enviar_correo_confirmacion_compra(
         sub = d.subtotal
         filas_html += (
             f"<tr>"
-            f"<td style='padding: 8px 12px; border-bottom: 1px solid #334155; color: #f1f5f9;'>{nom}</td>"
+            f"<td style='padding: 8px 12px; border-bottom: 1px solid #334155; color: #f1f5f9;'>{_h(str(nom))}</td>"
             f"<td style='padding: 8px 12px; border-bottom: 1px solid #334155; color: #cbd5e1; text-align: center;'>{d.cantidad}</td>"
             f"<td style='padding: 8px 12px; border-bottom: 1px solid #334155; color: #38bdf8; text-align: right; font-family: monospace;'>${sub:,.2f}</td>"
             f"</tr>"
@@ -2169,10 +2240,10 @@ def enviar_correo_confirmacion_compra(
       <div style="max-width: 600px; margin: 0 auto; background-color: #0f172a; border: 1px solid #1e293b; border-radius: 16px; overflow: hidden; box-shadow: 0 10px 25px rgba(0,0,0,0.5);">
         <div style="background: linear-gradient(135deg, #0284c7, #6366f1); padding: 24px 32px; text-align: center;">
           <h1 style="color: #ffffff; margin: 0; font-size: 22px; font-weight: 800; letter-spacing: -0.5px;">¡Tu Compra ha sido Confirmada!</h1>
-          <p style="color: #e0f2fe; margin: 6px 0 0 0; font-size: 13px;">{nombre_local} • Comprobante de Operación</p>
+          <p style="color: #e0f2fe; margin: 6px 0 0 0; font-size: 13px;">{_h(str(nombre_local))} • Comprobante de Operación</p>
         </div>
         <div style="padding: 28px 32px;">
-          <p style="font-size: 15px; color: #f8fafc; margin-top: 0;">Hola, <b>{nombre_cliente}</b>:</p>
+          <p style="font-size: 15px; color: #f8fafc; margin-top: 0;">Hola, <b>{_h(str(nombre_cliente))}</b>:</p>
           <p style="font-size: 13px; color: #94a3b8; line-height: 1.6;">
             Tu pago por un monto total de <b style="color: #38bdf8; font-size: 15px;">${total_abonado:,.2f}</b> ha sido acreditado exitosamente. Hemos preparado tu orden y adjuntado tu factura oficial en formato PDF a este correo electrónico.
           </p>
@@ -2196,7 +2267,7 @@ def enviar_correo_confirmacion_compra(
           </div>
 
           <div style="background-color: #1e293b; padding: 14px 18px; border-radius: 10px; font-size: 12px; color: #94a3b8; margin-top: 20px;">
-            <p style="margin: 0 0 4px 0;"><b>Modalidad de entrega:</b> {modo_entrega_str}</p>
+            <p style="margin: 0 0 4px 0;"><b>Modalidad de entrega:</b> {_h(str(modo_entrega_str))}</p>
             <p style="margin: 0;"><b>Adjunto:</b> Encontrarás tu Factura / Comprobante Fiscal en formato PDF adjunta a este email para su descarga o impresión.</p>
           </div>
 
@@ -2205,12 +2276,12 @@ def enviar_correo_confirmacion_compra(
               ¡Muchas gracias por comprar en nuestra tienda virtual!
             </p>
             <p style="margin: 4px 0 0 0; font-size: 12px; color: #94a3b8;">
-              Apreciamos tu confianza en {nombre_local}.
+              Apreciamos tu confianza en {_h(str(nombre_local))}.
             </p>
           </div>
 
           <div style="margin-top: 32px; padding-top: 20px; border-top: 1px solid #1e293b; text-align: center; font-size: 11px; color: #64748b;">
-            <p style="margin: 0;">{nombre_local}{(' • Tel: ' + telefono_local) if telefono_local else ''}</p>
+            <p style="margin: 0;">{_h(str(nombre_local))}{(' • Tel: ' + _h(str(telefono_local))) if telefono_local else ''}</p>
             <p style="margin: 4px 0 0 0;">Mensaje generado automáticamente por el sistema IFixPos.</p>
           </div>
         </div>
@@ -2242,11 +2313,14 @@ def enviar_correo_confirmacion_compra(
     )
     email_msg.attach_alternative(cuerpo_html, "text/html")
 
-    # Localizar archivo físico de la factura
+    # Localizar archivo físico de la factura (primero en directorio privado, fallback legacy en MEDIA_ROOT)
     pdf_path_rel = ruta_pdf or pago.ruta_comprobante
     if pdf_path_rel:
         pdf_filename = os.path.basename(pdf_path_rel)
-        pdf_path_abs = os.path.join(settings.MEDIA_ROOT, 'facturas', pdf_filename)
+        base_privada = getattr(settings, 'PRIVATE_MEDIA_ROOT', os.path.join(settings.BASE_DIR, 'private_media'))
+        pdf_path_abs = os.path.join(base_privada, 'facturas', pdf_filename)
+        if not os.path.exists(pdf_path_abs):
+            pdf_path_abs = os.path.join(settings.MEDIA_ROOT, 'facturas', pdf_filename)
         if os.path.exists(pdf_path_abs):
             try:
                 email_msg.attach_file(pdf_path_abs, 'application/pdf')
@@ -2376,10 +2450,10 @@ def enviar_correo_confirmacion_diagnostico(
       <div style="max-width: 600px; margin: 0 auto; background-color: #0f172a; border: 1px solid #1e293b; border-radius: 16px; overflow: hidden; box-shadow: 0 10px 25px rgba(0,0,0,0.5);">
         <div style="background: linear-gradient(135deg, #06b6d4, #3b82f6); padding: 24px 32px; text-align: center;">
           <h1 style="color: #ffffff; margin: 0; font-size: 22px; font-weight: 800; letter-spacing: -0.5px;">¡Abono de Diagnóstico Confirmado!</h1>
-          <p style="color: #e0f2fe; margin: 6px 0 0 0; font-size: 13px;">{nombre_local} • Taller y Servicio Técnico</p>
+          <p style="color: #e0f2fe; margin: 6px 0 0 0; font-size: 13px;">{_h(str(nombre_local))} • Taller y Servicio Técnico</p>
         </div>
         <div style="padding: 28px 32px;">
-          <p style="font-size: 15px; color: #f8fafc; margin-top: 0;">Hola, <b>{nombre_cliente}</b>:</p>
+          <p style="font-size: 15px; color: #f8fafc; margin-top: 0;">Hola, <b>{_h(str(nombre_cliente))}</b>:</p>
           <p style="font-size: 13px; color: #94a3b8; line-height: 1.6;">
             Te confirmamos que el pago de la tarifa de diagnóstico técnico por un monto de <b style="color: #06b6d4; font-size: 15px;">${total_abonado:,.2f}</b> ha sido acreditado exitosamente.
           </p>
@@ -2389,7 +2463,7 @@ def enviar_correo_confirmacion_diagnostico(
 
           <div style="background-color: #082f49; border: 1px solid #0284c7; padding: 18px; border-radius: 12px; margin: 20px 0; text-align: center;">
             <p style="margin: 0 0 6px 0; font-size: 11px; text-transform: uppercase; color: #38bdf8; letter-spacing: 1px; font-weight: bold;">🛡️ Código de Reparación y Seguimiento</p>
-            <p style="margin: 0; font-size: 28px; font-family: monospace; font-weight: bold; color: #ffffff; letter-spacing: 3px;">{codigo_orden}</p>
+            <p style="margin: 0; font-size: 28px; font-family: monospace; font-weight: bold; color: #ffffff; letter-spacing: 3px;">{_h(str(codigo_orden))}</p>
             <p style="margin: 10px 0 0 0; font-size: 13px; color: #bae6fd; line-height: 1.5;">
               Conserva este código para consultar el estado de tu equipo en cualquier momento desde nuestra plataforma o en nuestra sucursal.
             </p>
@@ -2401,19 +2475,19 @@ def enviar_correo_confirmacion_diagnostico(
               <tbody>
                 <tr>
                   <td style="padding: 10px 14px; border-bottom: 1px solid #334155; color: #94a3b8; font-weight: bold; width: 40%;">Equipo:</td>
-                  <td style="padding: 10px 14px; border-bottom: 1px solid #334155; color: #f1f5f9; font-weight: 600;">{nombre_dispositivo}</td>
+                  <td style="padding: 10px 14px; border-bottom: 1px solid #334155; color: #f1f5f9; font-weight: 600;">{_h(str(nombre_dispositivo))}</td>
                 </tr>
                 <tr>
                   <td style="padding: 10px 14px; border-bottom: 1px solid #334155; color: #94a3b8; font-weight: bold;">N. Serie:</td>
-                  <td style="padding: 10px 14px; border-bottom: 1px solid #334155; color: #38bdf8; font-family: monospace;">{numero_serie}</td>
+                  <td style="padding: 10px 14px; border-bottom: 1px solid #334155; color: #38bdf8; font-family: monospace;">{_h(str(numero_serie))}</td>
                 </tr>
                 <tr>
                   <td style="padding: 10px 14px; border-bottom: 1px solid #334155; color: #94a3b8; font-weight: bold;">Falla / Síntoma Reportado:</td>
-                  <td style="padding: 10px 14px; border-bottom: 1px solid #334155; color: #f1f5f9;">{falla_declarada}</td>
+                  <td style="padding: 10px 14px; border-bottom: 1px solid #334155; color: #f1f5f9;">{_h(str(falla_declarada))}</td>
                 </tr>
                 <tr>
                   <td style="padding: 10px 14px; border-bottom: 1px solid #334155; color: #94a3b8; font-weight: bold;">Medio de Pago:</td>
-                  <td style="padding: 10px 14px; border-bottom: 1px solid #334155; color: #f1f5f9;">{medio_nombre}</td>
+                  <td style="padding: 10px 14px; border-bottom: 1px solid #334155; color: #f1f5f9;">{_h(str(medio_nombre))}</td>
                 </tr>
                 <tr>
                   <td style="padding: 10px 14px; color: #94a3b8; font-weight: bold;">Monto Abonado:</td>
@@ -2424,7 +2498,7 @@ def enviar_correo_confirmacion_diagnostico(
           </div>
 
           <div style="background-color: #1e293b; padding: 14px 18px; border-radius: 10px; font-size: 12px; color: #94a3b8; margin-top: 20px;">
-            <p style="margin: 0 0 4px 0;"><b>Sede Central:</b> {direccion_local}</p>
+            <p style="margin: 0 0 4px 0;"><b>Sede Central:</b> {_h(str(direccion_local))}</p>
             <p style="margin: 0;"><b>Adjunto:</b> Encontrarás tu Factura / Comprobante Fiscal en formato PDF adjunta a este correo para tu control y respaldo.</p>
           </div>
 
@@ -2438,7 +2512,7 @@ def enviar_correo_confirmacion_diagnostico(
           </div>
 
           <div style="margin-top: 32px; padding-top: 20px; border-top: 1px solid #1e293b; text-align: center; font-size: 11px; color: #64748b;">
-            <p style="margin: 0;">{nombre_local}{(' • Tel: ' + telefono_local) if telefono_local else ''}</p>
+            <p style="margin: 0;">{_h(str(nombre_local))}{(' • Tel: ' + _h(str(telefono_local))) if telefono_local else ''}</p>
             <p style="margin: 4px 0 0 0;">Mensaje generado automáticamente por el sistema IFixPos.</p>
           </div>
         </div>
@@ -2478,7 +2552,10 @@ def enviar_correo_confirmacion_diagnostico(
     pdf_path_rel = ruta_pdf or pago.ruta_comprobante
     if pdf_path_rel:
         pdf_filename = os.path.basename(pdf_path_rel)
-        pdf_path_abs = os.path.join(settings.MEDIA_ROOT, 'facturas', pdf_filename)
+        base_privada = getattr(settings, 'PRIVATE_MEDIA_ROOT', os.path.join(settings.BASE_DIR, 'private_media'))
+        pdf_path_abs = os.path.join(base_privada, 'facturas', pdf_filename)
+        if not os.path.exists(pdf_path_abs):
+            pdf_path_abs = os.path.join(settings.MEDIA_ROOT, 'facturas', pdf_filename)
         if os.path.exists(pdf_path_abs):
             try:
                 email_msg.attach_file(pdf_path_abs, 'application/pdf')
@@ -2585,6 +2662,9 @@ def procesar_compra_invitado(
 
     # Liberar preventivamente compras pendientes expiradas
     limpiar_ventas_pendientes_expiradas(minutos_limite=30)
+
+    # Validar restricciones del medio de pago en ventas virtuales (Tarjeta en desarrollo / Transferencia solo presencial)
+    validar_medio_pago_checkout_virtual(datos_compra.get('metodo_pago'))
 
     # 1. Recuperar usuario estándar sin cuenta
     usuario_sin_cuenta = obtener_o_crear_usuario_cliente_sin_cuenta()
@@ -2895,7 +2975,7 @@ def generar_beneficio_cliente(
                 <p style="color: #94A3B8; font-size: 13px; margin-top: 4px;">Premio a tu lealtad comercial</p>
             </div>
             <div style="background-color: #1E293B; border-radius: 8px; padding: 18px; border-left: 4px solid #8B5CF6; margin-bottom: 20px;">
-                <p style="font-size: 14px; margin: 0; line-height: 1.5;">{cuerpo_base}</p>
+                <p style="font-size: 14px; margin: 0; line-height: 1.5;">{_h(str(cuerpo_base))}</p>
                 <div style="margin-top: 14px; font-size: 24px; font-weight: bold; color: #10B981;">
                     {por_desc_seguro}% OFF
                 </div>
@@ -3440,10 +3520,10 @@ def aplicar_y_canjear_beneficios_en_venta(
         return {'descuento_total': Decimal('0.00'), 'beneficios_canjeados': []}
 
     beneficios = list(
-        Beneficio.objects.filter(
+        Beneficio.objects.select_for_update(of=('self',)).filter(
             id_beneficio__in=lista_id_beneficios,
             id_usuario=venta.id_usuario
-        ).select_related('id_producto')
+        ).select_related('id_producto').order_by('id_beneficio')
     )
 
     detalles_venta = list(venta.detalleventa_set.select_related('id_producto').all())
@@ -3529,27 +3609,33 @@ def revertir_beneficios_de_venta_cancelada(*, venta: Venta) -> int:
         filtro_ben['id_usuario'] = venta.id_usuario
 
     beneficios_canjeados = list(
-        Beneficio.objects.filter(**filtro_ben)
+        Beneficio.objects.select_for_update().filter(**filtro_ben).order_by('id_beneficio')
     )
 
     revertidos = 0
     for b in beneficios_canjeados:
-        # Extraer HorasRemanentes si existen en el motivo
+        # Extraer HorasRemanentes originales si existen en el motivo
         match = re.search(r'HorasRemanentes:\s*([0-9.]+)', b.motivo or '')
-        horas_restauradas = Decimal('72.00')
+        horas_restauradas = Decimal('0.00')
         if match:
             try:
                 horas_restauradas = Decimal(match.group(1))
             except Exception as exc_dec:
                 logger.debug("[Motor Beneficios] Valor de horas remanentes inválido en motivo: %s", exc_dec)
 
-        # Quitar el prefijo de canje
+        # Quitar el prefijo de canje SIN alterar b.fecha ni extender el vencimiento original
         nuevo_motivo = re.sub(r'\[CANJEADO - Venta #\d+[^\]]*\]\s*', '', b.motivo or '')
         b.motivo = nuevo_motivo[:500]
-        b.tiempo_disp = max(Decimal('1.00'), horas_restauradas)
-        b.fecha = timezone.now().date()
-        b.save()
-        revertidos += 1
+        b.tiempo_disp = horas_restauradas
+
+        # Verificar que el beneficio siga vigente respecto a su expiración original inmutable
+        expira_original = b.fecha_hora_expiracion
+        if not expira_original or timezone.now() >= expira_original:
+            b.tiempo_disp = Decimal('0.00')
+            b.save(update_fields=['motivo', 'tiempo_disp'])
+        else:
+            b.save(update_fields=['motivo', 'tiempo_disp'])
+            revertidos += 1
 
     if revertidos > 0:
         try:

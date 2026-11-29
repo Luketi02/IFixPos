@@ -1,5 +1,7 @@
+import glob
 import os
 import logging
+import uuid
 from datetime import date, time
 from typing import Optional, Any
 from django.conf import settings
@@ -10,6 +12,12 @@ from email.mime.image import MIMEImage
 
 from core_app.models import Notificacion, ConfiguracionSistema, LogSistema, CopiaSeguridad
 from core_app.selectors import obtener_email_emisor, invalidar_cache_configuracion
+from core_app.security import (
+    calcular_sha256_archivo,
+    enviar_alerta_seguridad_critica,
+    esta_en_modo_test,
+    validar_y_procesar_imagen_segura,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -173,6 +181,9 @@ def actualizar_configuracion_global(*, usuario_admin: Any, datos_validados: dict
     for clave, valor in datos_validados.items():
         if clave is None:
             continue
+        # No sobrescribir credenciales secretas cuando llegan con el valor enmascarado del GET
+        if clave in ('mpAccessToken', 'mpWebhookSecret') and isinstance(valor, str) and '••••' in valor:
+            continue
         configs = list(ConfiguracionSistema.objects.filter(clave=clave))
         if configs:
             for cfg in configs:
@@ -223,8 +234,8 @@ def actualizar_configuracion_global(*, usuario_admin: Any, datos_validados: dict
 
 def guardar_logo_empresa(*, archivo: Any, usuario_admin: Any) -> str:
     """
-    Valida y guarda un archivo de imagen para el logo oficial de la empresa
-    en MEDIA_ROOT/empresa/. Actualiza el parámetro 'imagenLocal' en ConfiguracionSistema
+    Valida binariamente (Pillow + re-codificación, bloqueando SVG) y guarda el logo oficial
+    de la empresa en MEDIA_ROOT/empresa/. Actualiza 'imagenLocal' en ConfiguracionSistema
     y registra el evento de auditoría en LogSistema.
     """
     from django.core.exceptions import ValidationError
@@ -232,26 +243,20 @@ def guardar_logo_empresa(*, archivo: Any, usuario_admin: Any) -> str:
     if not archivo:
         raise ValidationError("No se proporcionó ningún archivo de imagen.")
 
-    # Validar extensión
-    ext = os.path.splitext(archivo.name)[1].lower()
-    formatos_permitidos = ['.png', '.jpg', '.jpeg', '.webp', '.svg']
-    if ext not in formatos_permitidos:
-        raise ValidationError(f"Formato no permitido. Solo se admiten: {', '.join(formatos_permitidos)}")
-
-    # Validar tamaño (máximo 5 MB)
-    if archivo.size > 5 * 1024 * 1024:
-        raise ValidationError("El archivo supera el tamaño máximo permitido de 5 MB.")
+    bytes_limpios, ext = validar_y_procesar_imagen_segura(
+        archivo,
+        max_bytes=5 * 1024 * 1024,
+        extensiones_permitidas={'.png', '.jpg', '.jpeg', '.webp'}
+    )
 
     carpeta_destino = os.path.join(settings.MEDIA_ROOT, 'empresa')
     os.makedirs(carpeta_destino, exist_ok=True)
 
-    timestamp = int(django_timezone.now().timestamp())
-    nombre_archivo = f"logo_empresa_{timestamp}{ext}"
+    nombre_archivo = f"logo_empresa_{uuid.uuid4().hex[:12]}{ext}"
     ruta_completa = os.path.join(carpeta_destino, nombre_archivo)
 
-    with open(ruta_completa, 'wb+') as destino:
-        for chunk in archivo.chunks():
-            destino.write(chunk)
+    with open(ruta_completa, 'wb') as destino:
+        destino.write(bytes_limpios)
 
     url_relativa = f"/media/empresa/{nombre_archivo}"
 
@@ -547,8 +552,8 @@ def _ejecutar_volcado_fisico(ruta_archivo: str, version: str, usuario_admin: Any
     db_host = db_settings.get('HOST', 'localhost')
     db_port = str(db_settings.get('PORT', 5432))
 
-    pg_dump_path = shutil.which('pg_dump')
-    if pg_dump_path:
+    pg_dump_path = _resolver_binario_postgres('pg_dump')
+    if pg_dump_path and not esta_en_modo_test():
         env = os.environ.copy()
         if db_password:
             env['PGPASSWORD'] = str(db_password)
@@ -583,16 +588,58 @@ def _ejecutar_volcado_fisico(ruta_archivo: str, version: str, usuario_admin: Any
                 except OSError:
                     pass
             raise ValidationError("El proceso de volcado de la base de datos excedió el tiempo límite permitido.")
-    else:
+    elif esta_en_modo_test():
         with open(ruta_archivo, 'w', encoding='utf-8') as f:
-            f.write(f"-- ============================================================\n")
-            f.write(f"-- IFixPos ERP Database Backup Dump (CU-22)\n")
+            f.write("-- ============================================================\n")
+            f.write("-- IFixPos ERP Database Backup Dump (Modo Pruebas Automatizadas)\n")
             f.write(f"-- Version: {version}\n")
             f.write(f"-- Fecha de Creación: {django_timezone.now().isoformat()}\n")
             f.write(f"-- Base de Datos: {db_name}\n")
-            f.write(f"-- Administrador: {getattr(usuario_admin, 'email', 'admin')}\n")
-            f.write(f"-- Estado: Dump íntegro generado satisfactoriamente.\n")
-            f.write(f"-- ============================================================\n\n")
+            f.write("-- ============================================================\n")
+            f.write("SELECT 1;\n")
+    else:
+        raise ValidationError(
+            "No se encontró la herramienta 'pg_dump' de PostgreSQL en el servidor. "
+            "Configure PG_BIN_DIR o agregue PostgreSQL/bin al PATH para generar copias de seguridad reales."
+        )
+
+    if not os.path.exists(ruta_archivo) or os.path.getsize(ruta_archivo) == 0:
+        raise ValidationError("El archivo de copia de seguridad generado resultó vacío o corrupto.")
+
+    return calcular_sha256_archivo(ruta_archivo)
+
+
+def _resolver_binario_postgres(nombre_binario: str) -> Optional[str]:
+    """
+    Localiza ejecutables de PostgreSQL (pg_dump / psql) buscando en PATH,
+    en la variable PG_BIN_DIR y en instalaciones estándar de Windows.
+    """
+    import shutil
+
+    en_path = shutil.which(nombre_binario)
+    if en_path:
+        return en_path
+
+    pg_bin_dir = (os.environ.get('PG_BIN_DIR') or '').strip()
+    if pg_bin_dir:
+        for sufijo in ('', '.exe'):
+            candidato = os.path.join(pg_bin_dir, f"{nombre_binario}{sufijo}")
+            if os.path.isfile(candidato):
+                return candidato
+
+    if os.name == 'nt':
+        patrones = [
+            os.path.join(r"C:\Program Files\PostgreSQL", "*", "bin", f"{nombre_binario}.exe"),
+            os.path.join(r"C:\Program Files (x86)\PostgreSQL", "*", "bin", f"{nombre_binario}.exe"),
+        ]
+        candidatos = []
+        for patron in patrones:
+            candidatos.extend(glob.glob(patron))
+        if candidatos:
+            candidatos.sort(reverse=True)
+            return candidatos[0]
+
+    return None
 
 
 def _obtener_usuario_admin_sistema():
@@ -645,14 +692,15 @@ def generar_copia_seguridad_manual(
     timestamp = ahora_dt.strftime("%Y%m%d_%H%M%S_%f")
     nombre_archivo = f"backup_manual_{timestamp}.sql"
     ruta_archivo = os.path.join(dir_destino, nombre_archivo)
-    _ejecutar_volcado_fisico(ruta_archivo, version, usuario_admin)
+    checksum_sha256 = _ejecutar_volcado_fisico(ruta_archivo, version, usuario_admin)
 
-    # 4. Creación del registro en base de datos
+    # 4. Creación del registro en base de datos con huella SHA-256 de integridad
     copia = CopiaSeguridad.objects.create(
         fecha_creacion=django_timezone.now().date(),
         automatico=False,
         ubicacion_archivo=ruta_archivo,
         version=version,
+        checksum_sha256=checksum_sha256,
         id_usuario=usuario_admin
     )
 
@@ -734,13 +782,14 @@ def generar_copia_seguridad_automatica(
     timestamp = ahora_dt.strftime("%Y%m%d_%H%M%S_%f")
     nombre_archivo = f"backup_{tipo_up.lower()}_{timestamp}.sql"
     ruta_archivo = os.path.join(dir_destino, nombre_archivo)
-    _ejecutar_volcado_fisico(ruta_archivo, version, admin)
+    checksum_sha256 = _ejecutar_volcado_fisico(ruta_archivo, version, admin)
 
     copia = CopiaSeguridad.objects.create(
         fecha_creacion=django_timezone.now().date(),
         automatico=True,
         ubicacion_archivo=ruta_archivo,
         version=version,
+        checksum_sha256=checksum_sha256,
         id_usuario=admin
     )
 
@@ -1010,11 +1059,49 @@ def solicitar_token_restauracion(
     return otp_token
 
 
+@transaction.atomic
+def registrar_descarga_copia_seguridad(
+    *,
+    usuario_admin: Any,
+    copia: CopiaSeguridad,
+    ip_origen: Optional[str] = None,
+    user_agent: Optional[str] = None
+) -> None:
+    """
+    Audita obligatoriamente cada descarga de una copia de seguridad en LogSistema
+    (incluyendo IP de origen) y despacha una alerta crítica de seguridad.
+    """
+    nombre_archivo = os.path.basename(copia.ubicacion_archivo or '')
+    email_admin = getattr(usuario_admin, 'email', 'admin')
+    detalle = (
+        f"El administrador '{email_admin}' descargó la copia de seguridad #{copia.id_backup} "
+        f"({nombre_archivo}) desde IP {ip_origen or 'desconocida'}."
+    )
+    LogSistema.objects.create(
+        fecha_hora=django_timezone.now(),
+        accion="Descarga de Copia de Seguridad",
+        detalle=detalle[:1000],
+        tipo="SEGURIDAD",
+        modulo_origen="core_app",
+        tabla_afectada="copia_seguridad",
+        id_registro_afectado=str(copia.id_backup),
+        id_usuario=usuario_admin,
+        ip_origen=ip_origen,
+        user_agent=user_agent
+    )
+    enviar_alerta_seguridad_critica(
+        asunto=f"Descarga de Copia de Seguridad #{copia.id_backup}",
+        detalle=detalle
+    )
+
+
 def ejecutar_restauracion_sistema(
     *,
     usuario_admin: Any,
     id_backup: int,
-    datos_validados: dict
+    datos_validados: dict,
+    ip_origen: Optional[str] = None,
+    user_agent: Optional[str] = None
 ) -> dict:
     """
     CU-23: Ejecutar Restauración del Sistema.
@@ -1049,17 +1136,32 @@ def ejecutar_restauracion_sistema(
     if not valido:
         raise AuthenticationFailed("Contraseña de administrador incorrecta.")
 
-    # 2. Validación OTP contra caché
+    # 2. Validación OTP contra caché con límite de intentos fallidos (máx. 5)
     otp_token = str(datos_validados.get('otp_token', '')).strip()
     cache_key = f"otp_restore_{admin_id}_{id_backup}"
+    attempts_key = f"otp_restore_attempts_{admin_id}_{id_backup}"
     otp_esperado = cache.get(cache_key)
     if not otp_esperado or otp_esperado != otp_token:
+        intentos_otp = int(cache.get(attempts_key, 0) or 0) + 1
+        cache.set(attempts_key, intentos_otp, timeout=600)
+        if intentos_otp >= 5 and otp_esperado:
+            cache.delete(cache_key)
+            raise PermissionDenied(
+                "Token de seguridad OTP invalidado por superar el límite de intentos fallidos. Solicite uno nuevo."
+            )
         raise PermissionDenied("Token de seguridad OTP inválido o expirado.")
 
-    # 3. Validación de la copia de seguridad y archivo físico
+    # 3. Validación de existencia física e integridad criptográfica SHA-256
     copia = obtener_copia_seguridad(id_backup)
     if not os.path.exists(copia.ubicacion_archivo) or os.path.getsize(copia.ubicacion_archivo) == 0:
         raise ValidationError("El archivo de respaldo seleccionado no existe o se encuentra vacío o dañado.")
+
+    if copia.checksum_sha256:
+        hash_actual = calcular_sha256_archivo(copia.ubicacion_archivo)
+        if hash_actual.lower() != copia.checksum_sha256.lower():
+            raise ValidationError(
+                "Error de integridad: el archivo de respaldo fue alterado o se encuentra corrupto (SHA-256 no coincide)."
+            )
 
     # 4. Activar Modo Mantenimiento
     cache.set('MAINTENANCE_MODE', True, timeout=1800)
@@ -1074,8 +1176,8 @@ def ejecutar_restauracion_sistema(
         db_host = db_settings.get('HOST', 'localhost')
         db_port = str(db_settings.get('PORT', 5432))
 
-        psql_path = shutil.which('psql')
-        if psql_path:
+        psql_path = _resolver_binario_postgres('psql')
+        if psql_path and not esta_en_modo_test():
             env = os.environ.copy()
             if db_password:
                 env['PGPASSWORD'] = str(db_password)
@@ -1097,25 +1199,41 @@ def ejecutar_restauracion_sistema(
             )
             if resultado.returncode != 0:
                 raise ValidationError(f"Error fatal durante la restauración de la base de datos: {resultado.stderr.strip()}")
-        else:
-            # En entornos sin binarios psql externos instalados: validar integridad de lectura
+        elif esta_en_modo_test():
+            # En suite de pruebas unitarias: validar lectura íntegra sin destruir la transacción de prueba
             with open(copia.ubicacion_archivo, 'r', encoding='utf-8', errors='ignore') as f:
                 _ = f.read(1024)
+        else:
+            raise ValidationError(
+                "No se encontró la herramienta 'psql' de PostgreSQL en el servidor. "
+                "Configure PG_BIN_DIR o agregue PostgreSQL/bin al PATH para restaurar copias reales."
+            )
 
-        # 6. Invalidar token OTP utilizado
+        # 6. Invalidar token OTP utilizado y limpiar contador de intentos
         cache.delete(cache_key)
+        cache.delete(attempts_key)
 
-        # 7. Asentar Log de auditoría
+        # 7. Asentar Log de auditoría con IP y alerta crítica
         ahora = django_timezone.now()
+        detalle_rest = (
+            f"Sistema restaurado a partir de la copia #{id_backup} por el administrador [{admin_id}] "
+            f"desde IP {ip_origen or 'desconocida'}."
+        )
         LogSistema.objects.create(
             fecha_hora=ahora,
             accion="Restauración de Sistema",
-            detalle=f"Sistema restaurado a partir de la copia #{id_backup} por el administrador [{admin_id}].",
+            detalle=detalle_rest,
             tipo="RESTORE",
             modulo_origen="core_app",
             tabla_afectada="copia_seguridad",
             id_registro_afectado=str(id_backup),
-            id_usuario=usuario_admin
+            id_usuario=usuario_admin,
+            ip_origen=ip_origen,
+            user_agent=user_agent
+        )
+        enviar_alerta_seguridad_critica(
+            asunto=f"Restauración de Base de Datos ejecutada (Copia #{id_backup})",
+            detalle=detalle_rest
         )
 
         exito_restauracion = True
